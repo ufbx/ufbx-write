@@ -3473,6 +3473,7 @@ typedef enum ufbxwi_token {
 	UFBXWI_NegativePercentShapeSupport,
 	UFBXWI_NodeAttribute,
 	UFBXWI_NormalMap,
+	UFBXWI_Null,
 	UFBXWI_Offset,
 	UFBXWI_OpticalCenterX,
 	UFBXWI_OpticalCenterY,
@@ -3880,6 +3881,7 @@ static const ufbxw_string ufbxwi_tokens[] = {
 	{ "NegativePercentShapeSupport", 27 },
 	{ "NodeAttribute", 13 },
 	{ "NormalMap", 9 },
+	{ "Null", 4 },
 	{ "Offset", 6 },
 	{ "OpticalCenterX", 14 },
 	{ "OpticalCenterY", 14 },
@@ -11795,8 +11797,7 @@ static void ufbxwi_save_element(ufbxwi_save_context *sc, ufbxwi_element *element
 			// Write nodes without an attribute as "Null". Some importers
 			// rely on type, e.g. they treat only "Null" or "Root" bone parents
 			// as the armature.
-			sub_type = ufbxwi_intern_token(&scene->string_pool, "Null", 4);
-			ufbxwi_check(sub_type != UFBXWI_TOKEN_NONE);
+			sub_type = UFBXWI_Null;
 		}
 	}
 
