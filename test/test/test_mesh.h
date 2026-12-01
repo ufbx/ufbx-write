@@ -389,3 +389,53 @@ UFBXWT_SCENE_CHECK(mesh_attributes)
 	}
 }
 #endif
+
+UFBXWT_SCENE_TEST(mesh_subdivision)
+#if UFBXWT_IMPL
+{
+	ufbxw_vec3 vertices[] = { { -1, 0, -1 }, { 1, 0, -1 }, { -1, 0, 1 }, { 1, 0, 1 } };
+	int32_t indices[] = { 0, 2, 3, 1 };
+	int32_t face_offsets[] = { 0, 4 };
+	int32_t edges[] = { 0, 1, 2, 3 };
+	ufbxw_real creases[] = { 0.5f, 0.0f, 0.25f, 1.0f };
+
+	ufbxw_node node = ufbxwt_create_node(scene, "Node");
+	ufbxw_mesh mesh = ufbxw_create_mesh(scene);
+	ufbxw_mesh_add_instance(scene, mesh, node);
+	ufbxw_mesh_set_vertices(scene, mesh, ufbxw_view_vec3_array(scene, vertices, 4));
+	ufbxw_mesh_set_polygons(scene, mesh, ufbxw_view_int_array(scene, indices, 4), ufbxw_view_int_array(scene, face_offsets, 2));
+	ufbxw_mesh_set_fbx_edges(scene, mesh, ufbxw_view_int_array(scene, edges, 4));
+	ufbxw_mesh_set_edge_creases(scene, mesh, ufbxw_view_real_array(scene, creases, 4));
+	ufbxw_mesh_set_vertex_creases(scene, mesh, ufbxw_view_real_array(scene, creases, 4));
+
+	ufbxw_subdivision_options options = { 0 };
+	options.enabled = true;
+	options.display_mode = UFBXW_SUBDIVISION_DISPLAY_SMOOTH;
+	options.boundary = UFBXW_SUBDIVISION_BOUNDARY_SHARP_CORNERS;
+	options.preview_levels = 2;
+	options.render_levels = 3;
+	ufbxw_mesh_set_subdivision_options(scene, mesh, &options);
+}
+#endif
+
+UFBXWT_SCENE_CHECK(mesh_subdivision)
+#if UFBXWT_IMPL
+{
+	ufbx_real creases[] = { 0.5f, 0.0f, 0.25f, 1.0f };
+	ufbx_node *node = ufbx_find_node(scene, "Node");
+	ufbxwt_assert(node && node->mesh);
+	ufbx_mesh *mesh = node->mesh;
+
+	ufbxwt_assert(mesh->subdivision_display_mode == UFBX_SUBDIVISION_DISPLAY_SMOOTH);
+	ufbxwt_assert(mesh->subdivision_boundary == UFBX_SUBDIVISION_BOUNDARY_SHARP_CORNERS);
+	ufbxwt_assert(mesh->subdivision_preview_levels == 2);
+	ufbxwt_assert(mesh->subdivision_render_levels == 3);
+
+	ufbxwt_assert(mesh->edge_crease.count == 4);
+	for (size_t i = 0; i < 4; i++) {
+		ufbxwt_assert_close_real(err, mesh->edge_crease.data[i], creases[i]);
+		uint32_t vertex = mesh->vertex_indices.data[i];
+		ufbxwt_assert_close_real(err, ufbx_get_vertex_real(&mesh->vertex_crease, i), creases[vertex]);
+	}
+}
+#endif
