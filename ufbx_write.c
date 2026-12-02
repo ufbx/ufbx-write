@@ -5265,6 +5265,8 @@ typedef struct {
 
 	ufbxwi_mesh_attribute_list attributes;
 
+	ufbxw_subdivision_options subdivision;
+
 } ufbxwi_mesh;
 
 typedef struct {
@@ -8558,6 +8560,8 @@ static const ufbxwi_mesh_attribute_info ufbxwi_mesh_attribute_infos[] = {
 	{ "LayerElementColor", "Colors", "ColorIndex", 101, 4, UFBXWI_MESH_ATTRIBUTE_TYPE_VEC4 },
 	{ "LayerElementSmoothing", "Smoothing", "", 102, 6, UFBXWI_MESH_ATTRIBUTE_TYPE_INT | UFBXWI_MESH_ATTRIBUTE_FLAG_FORBID_INDICES },
 	{ "LayerElementMaterial", NULL, "Materials", 101, 7, UFBXWI_MESH_ATTRIBUTE_TYPE_NONE | UFBXWI_MESH_ATTRIBUTE_FLAG_REQUIRE_INDICES },
+	{ "LayerElementEdgeCrease", "EdgeCrease", "", 101, 8, UFBXWI_MESH_ATTRIBUTE_TYPE_REAL | UFBXWI_MESH_ATTRIBUTE_FLAG_FORBID_INDICES },
+	{ "LayerElementVertexCrease", "VertexCrease", "", 101, 9, UFBXWI_MESH_ATTRIBUTE_TYPE_REAL | UFBXWI_MESH_ATTRIBUTE_FLAG_FORBID_INDICES },
 };
 
 static const ufbxwi_attribute_mapping_info ufbxwi_attribute_mapping_infos[] = {
@@ -11388,6 +11392,18 @@ static ufbxw_buffer_id ufbxwi_create_polygon_vertex_index_stream(ufbxwi_buffer_p
 static void ufbxwi_save_mesh_data(ufbxwi_save_context *sc, ufbxwi_element *element)
 {
 	ufbxwi_mesh *mesh = (ufbxwi_mesh*)element;
+
+	const ufbxw_subdivision_options *subdivision = &mesh->subdivision;
+	if (subdivision->enabled) {
+		ufbxwi_dom_value(sc, "Smoothness", "I", (int32_t)subdivision->display_mode);
+		ufbxwi_dom_value(sc, "PreviewDivisionLevels", "I", (int32_t)subdivision->preview_levels);
+		ufbxwi_dom_value(sc, "RenderDivisionLevels", "I", (int32_t)subdivision->render_levels);
+		ufbxwi_dom_value(sc, "DisplaySubdivisions", "I", (int32_t)subdivision->display_subdivisions);
+		ufbxwi_dom_value(sc, "BoundaryRule", "I", (int32_t)subdivision->boundary);
+		ufbxwi_dom_value(sc, "PreserveBorders", "I", (int32_t)subdivision->preserve_borders);
+		ufbxwi_dom_value(sc, "PreserveHardEdges", "I", (int32_t)subdivision->preserve_hard_edges);
+		ufbxwi_dom_value(sc, "PropagateEdgeHardness", "I", (int32_t)subdivision->propagate_edge_hardness);
+	}
 
 	ufbxwi_dom_array(sc, "Vertices", mesh->vertices.id);
 
@@ -14229,6 +14245,38 @@ ufbxw_abi void ufbxw_mesh_set_fbx_edges(ufbxw_scene *scene, ufbxw_mesh mesh, ufb
 	ufbxwi_check_element(scene, mesh.id, md);
 
 	ufbxwi_set_buffer_from_user(&scene->buffers, &md->edges.id, edges.id);
+}
+
+ufbxw_abi void ufbxw_mesh_set_edge_creases(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_real_buffer creases)
+{
+	ufbxw_mesh_attribute_desc desc = { 0 };
+	desc.mapping = UFBXW_ATTRIBUTE_MAPPING_EDGE;
+	desc.values = creases.id;
+	ufbxw_mesh_set_attribute(scene, mesh, UFBXW_MESH_ATTRIBUTE_EDGE_CREASE, 0, &desc);
+}
+
+ufbxw_abi void ufbxw_mesh_set_vertex_creases(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_real_buffer creases)
+{
+	ufbxw_mesh_attribute_desc desc = { 0 };
+	desc.mapping = UFBXW_ATTRIBUTE_MAPPING_VERTEX;
+	desc.values = creases.id;
+	ufbxw_mesh_set_attribute(scene, mesh, UFBXW_MESH_ATTRIBUTE_VERTEX_CREASE, 0, &desc);
+}
+
+ufbxw_abi void ufbxw_mesh_set_subdivision_options(ufbxw_scene *scene, ufbxw_mesh mesh, const ufbxw_subdivision_options *options)
+{
+	ufbxw_assert(options);
+	ufbxwi_mesh *md = ufbxwi_get_mesh(scene, mesh);
+	ufbxwi_check_element(scene, mesh.id, md);
+	md->subdivision = *options;
+}
+
+ufbxw_abi ufbxw_subdivision_options ufbxw_mesh_get_subdivision_options(ufbxw_scene *scene, ufbxw_mesh mesh)
+{
+	ufbxw_subdivision_options options = { 0 };
+	ufbxwi_mesh *md = ufbxwi_get_mesh(scene, mesh);
+	ufbxwi_check_element(scene, mesh.id, md, options);
+	return md->subdivision;
 }
 
 ufbxw_abi void ufbxw_mesh_set_attribute(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set, const ufbxw_mesh_attribute_desc *desc)

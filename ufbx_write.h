@@ -672,9 +672,38 @@ typedef enum ufbxw_mesh_attribute {
 	UFBXW_MESH_ATTRIBUTE_COLOR,
 	UFBXW_MESH_ATTRIBUTE_SMOOTHING,
 	UFBXW_MESH_ATTRIBUTE_MATERIAL,
+	UFBXW_MESH_ATTRIBUTE_EDGE_CREASE,
+	UFBXW_MESH_ATTRIBUTE_VERTEX_CREASE,
 
 	UFBXW_MESH_ATTRIBUTE_FIRST_CUSTOM,
 } ufbxw_mesh_attribute;
+
+typedef enum ufbxw_subdivision_display_mode {
+	UFBXW_SUBDIVISION_DISPLAY_DISABLED,
+	UFBXW_SUBDIVISION_DISPLAY_HULL,
+	UFBXW_SUBDIVISION_DISPLAY_HULL_AND_SMOOTH,
+	UFBXW_SUBDIVISION_DISPLAY_SMOOTH,
+} ufbxw_subdivision_display_mode;
+
+typedef enum ufbxw_subdivision_boundary {
+	UFBXW_SUBDIVISION_BOUNDARY_LEGACY,
+	// OpenSubdiv: `VTX_BOUNDARY_EDGE_AND_CORNER`
+	UFBXW_SUBDIVISION_BOUNDARY_SHARP_CORNERS,
+	// OpenSubdiv: `VTX_BOUNDARY_EDGE_ONLY`
+	UFBXW_SUBDIVISION_BOUNDARY_SHARP_NONE,
+} ufbxw_subdivision_boundary;
+
+typedef struct ufbxw_subdivision_options {
+	bool enabled;
+	ufbxw_subdivision_display_mode display_mode; // Smoothness
+	ufbxw_subdivision_boundary boundary; // BoundaryRule
+	uint32_t preview_levels; // PreviewDivisionLevels
+	uint32_t render_levels; // RenderDivisionLevels
+	bool display_subdivisions; // DisplaySubdivisions
+	bool preserve_borders; // PreserveBorders
+	bool preserve_hard_edges; // PreserveHardEdges
+	bool propagate_edge_hardness; // PropagateEdgeHardness
+} ufbxw_subdivision_options;
 
 typedef enum ufbxw_attribute_mapping {
 	UFBXW_ATTRIBUTE_MAPPING_NONE,
@@ -1029,6 +1058,12 @@ ufbxw_abi void ufbxw_mesh_set_single_material(ufbxw_scene *scene, ufbxw_mesh mes
 ufbxw_abi void ufbxw_mesh_set_face_material(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_int_buffer material_indices);
 
 ufbxw_abi void ufbxw_mesh_set_fbx_edges(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_int_buffer edges);
+
+ufbxw_abi void ufbxw_mesh_set_edge_creases(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_real_buffer creases);
+ufbxw_abi void ufbxw_mesh_set_vertex_creases(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_real_buffer creases);
+
+ufbxw_abi void ufbxw_mesh_set_subdivision_options(ufbxw_scene *scene, ufbxw_mesh mesh, const ufbxw_subdivision_options *options);
+ufbxw_abi ufbxw_subdivision_options ufbxw_mesh_get_subdivision_options(ufbxw_scene *scene, ufbxw_mesh mesh);
 
 ufbxw_abi void ufbxw_mesh_set_attribute(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set, const ufbxw_mesh_attribute_desc *desc);
 
