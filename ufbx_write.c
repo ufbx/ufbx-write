@@ -11393,7 +11393,6 @@ static void ufbxwi_save_mesh_data(ufbxwi_save_context *sc, ufbxwi_element *eleme
 {
 	ufbxwi_mesh *mesh = (ufbxwi_mesh*)element;
 
-	// Same fields and order as written by Maya.
 	const ufbxw_subdivision_options *subdivision = &mesh->subdivision;
 	if (subdivision->enabled) {
 		ufbxwi_dom_value(sc, "Smoothness", "I", (int32_t)subdivision->display_mode);
