@@ -3474,6 +3474,8 @@ typedef enum ufbxwi_token {
 	UFBXWI_NodeAttribute,
 	UFBXWI_NormalMap,
 	UFBXWI_Null,
+	UFBXWI_NurbsCurve,
+	UFBXWI_NurbsSurface,
 	UFBXWI_Offset,
 	UFBXWI_OpticalCenterX,
 	UFBXWI_OpticalCenterY,
@@ -3882,6 +3884,8 @@ static const ufbxw_string ufbxwi_tokens[] = {
 	{ "NodeAttribute", 13 },
 	{ "NormalMap", 9 },
 	{ "Null", 4 },
+	{ "NurbsCurve", 10 },
+	{ "NurbsSurface", 12 },
 	{ "Offset", 6 },
 	{ "OpticalCenterX", 14 },
 	{ "OpticalCenterY", 14 },
@@ -5377,6 +5381,36 @@ typedef struct {
 } ufbxwi_cache_file;
 
 typedef struct {
+	ufbxw_nurbs_topology topology;
+	uint32_t order;
+	ufbxw_real_buffer knot_vector;
+} ufbxw_nurbs_basis;
+
+typedef struct {
+	union {
+		ufbxwi_element element;
+		ufbxwi_node_attribute attrib;
+	};
+
+	ufbxw_nurbs_dimension dimension;
+	ufbxw_nurbs_basis basis;
+	ufbxw_vec4_buffer control_points;
+} ufbxwi_nurbs_curve;
+
+typedef struct {
+	union {
+		ufbxwi_element element;
+		ufbxwi_node_attribute attrib;
+	};
+
+	ufbxw_nurbs_basis basis_u;
+	ufbxw_nurbs_basis basis_v;
+	int32_t width;
+	int32_t height;
+	ufbxw_vec4_buffer control_points;
+} ufbxwi_nurbs_surface;
+
+typedef struct {
 	union {
 		ufbxwi_element element;
 		ufbxwi_node_attribute attrib;
@@ -6382,6 +6416,8 @@ static const ufbxwi_element_type_info ufbxwi_element_type_infos[] = {
 	{ sizeof(ufbxwi_blend_shape), UFBXWI_CONN_BIT_TYPE_BLEND_SHAPE },
 	{ sizeof(ufbxwi_cache_deformer), UFBXWI_CONN_BIT_TYPE_CACHE_DEFORMER | UFBXWI_CONN_BIT_TYPE_DEFORMER },
 	{ sizeof(ufbxwi_cache_file), UFBXWI_CONN_BIT_TYPE_CACHE_FILE },
+	{ sizeof(ufbxwi_nurbs_curve), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
+	{ sizeof(ufbxwi_nurbs_surface), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_light), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_camera), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_skeleton), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
@@ -6417,6 +6453,8 @@ static const char *ufbxwi_element_type_names[] = {
 	"blend_shape",
 	"cache_deformer",
 	"cache_file",
+	"nurbs_curve",
+	"nurbs_surface",
 	"light",
 	"camera",
 	"skeleton",
@@ -6843,6 +6881,20 @@ static bool ufbxwi_init_cache_file(ufbxw_scene *scene, void *data)
 	return true;
 }
 
+static bool ufbxwi_init_nurbs_curve(ufbxw_scene *scene, void *data)
+{
+	ufbxwi_nurbs_curve *nc = (ufbxwi_nurbs_curve*)data;
+	nc->dimension = UFBXW_NURBS_DIMENSION_3D;
+	return true;
+}
+
+static bool ufbxwi_init_nurbs_surface(ufbxw_scene *scene, void *data)
+{
+	ufbxwi_nurbs_surface *ns = (ufbxwi_nurbs_surface*)data;
+	ufbxwi_ignore(ns);
+	return true;
+}
+
 static bool ufbxwi_init_light(ufbxw_scene *scene, void *data)
 {
 	ufbxwi_light *light = (ufbxwi_light*)data;
@@ -7083,6 +7135,16 @@ static const ufbxwi_element_type_desc ufbxwi_element_types[] = {
 	{
 		UFBXW_ELEMENT_CACHE_FILE, UFBXWI_TOKEN_NONE, UFBXWI_TOKEN_EMPTY, UFBXWI_Cache, UFBXWI_Cache, UFBXWI_FbxCache,
 		ufbxwi_cache_file_props, ufbxwi_arraycount(ufbxwi_cache_file_props), &ufbxwi_init_cache_file,
+		0,
+	},
+	{
+		UFBXW_ELEMENT_NURBS_CURVE, UFBXWI_TOKEN_NONE, UFBXWI_NurbsCurve, UFBXWI_Geometry, UFBXWI_Geometry, UFBXWI_TOKEN_NONE,
+		NULL, 0, &ufbxwi_init_nurbs_curve,
+		0,
+	},
+	{
+		UFBXW_ELEMENT_NURBS_SURFACE, UFBXWI_TOKEN_NONE, UFBXWI_NurbsSurface, UFBXWI_Geometry, UFBXWI_Geometry, UFBXWI_TOKEN_NONE,
+		NULL, 0, &ufbxwi_init_nurbs_surface,
 		0,
 	},
 	{
@@ -8108,6 +8170,8 @@ static ufbxwi_forceinline ufbxwi_blend_channel *ufbxwi_get_blend_channel(ufbxw_s
 static ufbxwi_forceinline ufbxwi_blend_shape *ufbxwi_get_blend_shape(ufbxw_scene *scene, ufbxw_blend_shape id) { return (ufbxwi_blend_shape*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_BLEND_SHAPE); }
 static ufbxwi_forceinline ufbxwi_cache_deformer *ufbxwi_get_cache_deformer(ufbxw_scene *scene, ufbxw_cache_deformer id) { return (ufbxwi_cache_deformer*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CACHE_DEFORMER); }
 static ufbxwi_forceinline ufbxwi_cache_file *ufbxwi_get_cache_file(ufbxw_scene *scene, ufbxw_cache_file id) { return (ufbxwi_cache_file*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CACHE_FILE); }
+static ufbxwi_forceinline ufbxwi_nurbs_curve *ufbxwi_get_nurbs_curve(ufbxw_scene *scene, ufbxw_nurbs_curve id) { return (ufbxwi_nurbs_curve*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_NURBS_CURVE); }
+static ufbxwi_forceinline ufbxwi_nurbs_surface *ufbxwi_get_nurbs_surface(ufbxw_scene *scene, ufbxw_nurbs_surface id) { return (ufbxwi_nurbs_surface*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_NURBS_SURFACE); }
 static ufbxwi_forceinline ufbxwi_light *ufbxwi_get_light(ufbxw_scene *scene, ufbxw_light id) { return (ufbxwi_light*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_LIGHT); }
 static ufbxwi_forceinline ufbxwi_camera *ufbxwi_get_camera(ufbxw_scene *scene, ufbxw_camera id) { return (ufbxwi_camera*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CAMERA); }
 static ufbxwi_forceinline ufbxwi_bind_pose *ufbxwi_get_bind_pose(ufbxw_scene *scene, ufbxw_bind_pose id) { return (ufbxwi_bind_pose*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_BIND_POSE); }
@@ -11593,6 +11657,56 @@ static void ufbxwi_save_bind_pose(ufbxwi_save_context *sc, ufbxwi_bind_pose *pos
 	}
 }
 
+static const char *ufbxwi_nurbs_form(ufbxw_nurbs_topology topology)
+{
+	switch (topology)
+	{
+	case UFBXW_NURBS_TOPOLOGY_OPEN: return "Open";
+	case UFBXW_NURBS_TOPOLOGY_PERIODIC: return "Periodic";
+	case UFBXW_NURBS_TOPOLOGY_CLOSED: return "Closed";
+	default:
+		ufbxwi_unreachable("bad topology");
+		return "";
+	}
+}
+
+static void ufbxwi_save_nurbs_curve(ufbxwi_save_context *sc, ufbxwi_nurbs_curve *curve)
+{
+	ufbxw_scene *scene = sc->scene;
+
+	bool is_rational = false;
+
+	if (curve->control_points.id) {
+		// `Rational` depends on data, so we must have the actual points here..
+		ufbxwi_check(ufbxwi_buffer_materialize(&sc->buffers, curve->control_points.id));
+
+		ufbxwi_buffer_input input = ufbxwi_get_buffer_input(&sc->buffers, curve->control_points.id);
+		ufbxwi_check(input.type == UFBXWI_BUFFER_TYPE_VEC4);
+
+		const ufbxw_vec4 *points = (const ufbxw_vec4*)ufbxwi_buffer_get_data(&sc->buffers, curve->control_points.id);
+		for (size_t i = 0; i < input.count; i++) {
+			if (points[i].w != 1.0) {
+				is_rational = true;
+				break;
+			}
+		}
+	}
+
+	ufbxwi_dom_value(sc, "GeometryVersion", "I", 124);
+	ufbxwi_dom_value(sc, "Type", "C", "NurbsCurve");
+	ufbxwi_dom_value(sc, "NurbsCurveVersion", "I", 100);
+	ufbxwi_dom_value(sc, "Order", "I", curve->basis.order);
+	ufbxwi_dom_value(sc, "Dimension", "I", (int32_t)curve->dimension);
+	ufbxwi_dom_value(sc, "Form", "C", ufbxwi_nurbs_form(curve->basis.topology));
+	ufbxwi_dom_value(sc, "Rational", "I", is_rational ? 1 : 0);
+	ufbxwi_dom_array(sc, "Points", curve->control_points.id);
+	ufbxwi_dom_array(sc, "KnotVector", curve->basis.knot_vector.id);
+}
+
+static void ufbxwi_save_nurbs_surface(ufbxwi_save_context *sc, ufbxwi_nurbs_surface *surface)
+{
+}
+
 static void ufbxwi_save_binding_table(ufbxwi_save_context *sc, ufbxwi_binding_table *table)
 {
 	ufbxwi_for_list(ufbxwi_binding_entry, entry, table->entries) {
@@ -11921,6 +12035,14 @@ static void ufbxwi_save_element(ufbxwi_save_context *sc, ufbxwi_element *element
 
 	if (type == UFBXW_ELEMENT_BLEND_SHAPE) {
 		ufbxwi_save_blend_shape(sc, (ufbxwi_blend_shape*)element);
+	}
+
+	if (type == UFBXW_ELEMENT_NURBS_CURVE) {
+		ufbxwi_save_nurbs_curve(sc, (ufbxwi_nurbs_curve*)element);
+	}
+
+	if (type == UFBXW_ELEMENT_NURBS_SURFACE) {
+		ufbxwi_save_nurbs_surface(sc, (ufbxwi_nurbs_surface*)element);
 	}
 
 	// TODO: Light, camera
@@ -14045,6 +14167,66 @@ ufbxw_abi void ufbxw_mesh_set_normals_indexed(ufbxw_scene *scene, ufbxw_mesh mes
 	desc.indices = indices.id;
 	desc.mapping = mapping;
 	ufbxw_mesh_set_attribute(scene, mesh, UFBXW_MESH_ATTRIBUTE_NORMAL, 0, &desc);
+}
+
+ufbxw_abi ufbxw_nurbs_curve ufbxw_create_nurbs_curve(ufbxw_scene *scene, ufbxw_node node)
+{
+	ufbxw_nurbs_curve curve = { ufbxw_create_element(scene, UFBXW_ELEMENT_NURBS_CURVE) };
+	if (node.id) {
+		ufbxwi_connect(scene, UFBXW_CONNECTION_NODE_ATTRIBUTE, curve.id, node.id, 0);
+	}
+	return curve;
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_basis(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+
+	cd->basis.topology = topology;
+	cd->basis.order = order;
+	ufbxwi_set_buffer_from_user(&scene->buffers, &cd->basis.knot_vector.id, knot_vector.id);
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_dimension(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_dimension dimension)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+	cd->dimension = dimension;
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_vec4_buffer points)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+	ufbxwi_set_buffer_from_user(&scene->buffers, &cd->control_points.id, points.id);
+}
+
+// -- NURBS surface
+
+ufbxw_abi ufbxw_nurbs_surface ufbxw_create_nurbs_surface(ufbxw_scene *scene, ufbxw_node node)
+{
+	ufbxw_nurbs_surface surface = { ufbxw_create_element(scene, UFBXW_ELEMENT_NURBS_SURFACE) };
+	if (node.id) {
+		ufbxwi_connect(scene, UFBXW_CONNECTION_NODE_ATTRIBUTE, surface.id, node.id, 0);
+	}
+	return surface;
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_u(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_v(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_surface surface, uint32_t width, uint32_t height, ufbxw_vec4_buffer points)
+{
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_single_material(ufbxw_scene *scene, ufbxw_nurbs_surface mesh, int32_t material_index)
+{
 }
 
 ufbxw_abi ufbxw_light ufbxw_create_light(ufbxw_scene *scene, ufbxw_node node)
