@@ -189,6 +189,8 @@ typedef enum ufbxw_element_type {
 	UFBXW_ELEMENT_BLEND_SHAPE,
 	UFBXW_ELEMENT_CACHE_DEFORMER,
 	UFBXW_ELEMENT_CACHE_FILE,
+	UFBXW_ELEMENT_NURBS_CURVE,
+	UFBXW_ELEMENT_NURBS_SURFACE,
 	UFBXW_ELEMENT_LIGHT,
 	UFBXW_ELEMENT_CAMERA,
 	UFBXW_ELEMENT_BONE,
@@ -228,6 +230,8 @@ typedef struct ufbxw_blend_channel { ufbxw_id id; } ufbxw_blend_channel;
 typedef struct ufbxw_blend_shape { ufbxw_id id; } ufbxw_blend_shape;
 typedef struct ufbxw_cache_deformer { ufbxw_id id; } ufbxw_cache_deformer;
 typedef struct ufbxw_cache_file { ufbxw_id id; } ufbxw_cache_file;
+typedef struct ufbxw_nurbs_curve { ufbxw_id id; } ufbxw_nurbs_curve;
+typedef struct ufbxw_nurbs_surface { ufbxw_id id; } ufbxw_nurbs_surface;
 typedef struct ufbxw_light { ufbxw_id id; } ufbxw_light;
 typedef struct ufbxw_camera { ufbxw_id id; } ufbxw_camera;
 typedef struct ufbxw_bone { ufbxw_id id; } ufbxw_bone;
@@ -1163,6 +1167,43 @@ ufbxw_abi void ufbxw_cache_file_set_filename_len(ufbxw_scene *scene, ufbxw_cache
 
 ufbxw_abi void ufbxw_cache_file_set_relative_filename(ufbxw_scene *scene, ufbxw_cache_file cache, const char *relative_filename);
 ufbxw_abi void ufbxw_cache_file_set_relative_filename_len(ufbxw_scene *scene, ufbxw_cache_file cache, const char *relative_filename, size_t relative_filename_len);
+
+// -- NURBS
+
+typedef enum ufbxw_nurbs_topology {
+	// The endpoints are not connected.
+	UFBXW_NURBS_TOPOLOGY_OPEN,
+	// Repeats first `ufbx_nurbs_basis.order - 1` control points after the end.
+	UFBXW_NURBS_TOPOLOGY_PERIODIC,
+	// Repeats the first control point after the end.
+	UFBXW_NURBS_TOPOLOGY_CLOSED,
+} ufbxw_nurbs_topology;
+
+typedef enum ufbxw_nurbs_dimension {
+	UFBXW_NURBS_DIMENSION_2D = 2,
+	UFBXW_NURBS_DIMENSION_3D = 3,
+} ufbxw_nurbs_dimension;
+
+// -- NURBS curve
+
+ufbxw_abi ufbxw_nurbs_curve ufbxw_create_nurbs_curve(ufbxw_scene *scene, ufbxw_node node);
+
+ufbxw_abi void ufbxw_nurbs_curve_set_basis(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector);
+
+ufbxw_abi void ufbxw_nurbs_curve_set_dimension(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_dimension dimension);
+
+ufbxw_abi void ufbxw_nurbs_curve_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_vec4_buffer points);
+
+// -- NURBS surface
+
+ufbxw_abi ufbxw_nurbs_surface ufbxw_create_nurbs_surface(ufbxw_scene *scene, ufbxw_node node);
+
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_u(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector);
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_v(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector);
+
+ufbxw_abi void ufbxw_nurbs_surface_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_surface surface, uint32_t width, uint32_t height, ufbxw_vec4_buffer points);
+
+ufbxw_abi void ufbxw_nurbs_surface_set_single_material(ufbxw_scene *scene, ufbxw_nurbs_surface surface, int32_t material_index);
 
 // -- Light
 

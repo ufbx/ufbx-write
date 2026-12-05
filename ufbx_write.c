@@ -3474,6 +3474,8 @@ typedef enum ufbxwi_token {
 	UFBXWI_NodeAttribute,
 	UFBXWI_NormalMap,
 	UFBXWI_Null,
+	UFBXWI_NurbsCurve,
+	UFBXWI_NurbsSurface,
 	UFBXWI_Offset,
 	UFBXWI_OpticalCenterX,
 	UFBXWI_OpticalCenterY,
@@ -3882,6 +3884,8 @@ static const ufbxw_string ufbxwi_tokens[] = {
 	{ "NodeAttribute", 13 },
 	{ "NormalMap", 9 },
 	{ "Null", 4 },
+	{ "NurbsCurve", 10 },
+	{ "NurbsSurface", 12 },
 	{ "Offset", 6 },
 	{ "OpticalCenterX", 14 },
 	{ "OpticalCenterY", 14 },
@@ -5249,9 +5253,16 @@ typedef struct {
 UFBXWI_LIST_TYPE(ufbxwi_mesh_attribute_list, ufbxwi_mesh_attribute);
 
 typedef struct {
+	ufbxwi_element element;
+	ufbxw_node_list instances;
+	ufbxwi_mesh_attribute_list attributes;
+} ufbxwi_geometry;
+
+typedef struct {
 	union {
 		ufbxwi_element element;
 		ufbxwi_node_attribute attrib;
+		ufbxwi_geometry geometry;
 	};
 
 	ufbxwi_id_list deformers;
@@ -5262,8 +5273,6 @@ typedef struct {
 	ufbxw_int_buffer face_offsets;
 	ufbxw_int_buffer polygon_vertex_index;
 	ufbxw_int_buffer edges;
-
-	ufbxwi_mesh_attribute_list attributes;
 
 	ufbxw_subdivision_options subdivision;
 
@@ -5375,6 +5384,38 @@ typedef struct {
 	int32_t format;
 	ufbxwi_id_list deformers;
 } ufbxwi_cache_file;
+
+typedef struct {
+	ufbxw_nurbs_topology topology;
+	uint32_t order;
+	ufbxw_real_buffer knot_vector;
+} ufbxw_nurbs_basis;
+
+typedef struct {
+	union {
+		ufbxwi_element element;
+		ufbxwi_node_attribute attrib;
+	};
+
+	ufbxw_nurbs_dimension dimension;
+	ufbxw_nurbs_basis basis;
+	ufbxw_vec4_buffer control_points;
+} ufbxwi_nurbs_curve;
+
+typedef struct {
+	union {
+		ufbxwi_element element;
+		ufbxwi_node_attribute attrib;
+		ufbxwi_geometry geometry;
+	};
+
+	ufbxw_nurbs_basis basis_u;
+	ufbxw_nurbs_basis basis_v;
+	int32_t width;
+	int32_t height;
+	ufbxw_vec4_buffer control_points;
+	ufbxwi_mesh_attribute_list attributes;
+} ufbxwi_nurbs_surface;
 
 typedef struct {
 	union {
@@ -6382,6 +6423,8 @@ static const ufbxwi_element_type_info ufbxwi_element_type_infos[] = {
 	{ sizeof(ufbxwi_blend_shape), UFBXWI_CONN_BIT_TYPE_BLEND_SHAPE },
 	{ sizeof(ufbxwi_cache_deformer), UFBXWI_CONN_BIT_TYPE_CACHE_DEFORMER | UFBXWI_CONN_BIT_TYPE_DEFORMER },
 	{ sizeof(ufbxwi_cache_file), UFBXWI_CONN_BIT_TYPE_CACHE_FILE },
+	{ sizeof(ufbxwi_nurbs_curve), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
+	{ sizeof(ufbxwi_nurbs_surface), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_light), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_camera), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
 	{ sizeof(ufbxwi_skeleton), UFBXWI_CONN_BIT_TYPE_NODE_ATTRIBUTE },
@@ -6417,6 +6460,8 @@ static const char *ufbxwi_element_type_names[] = {
 	"blend_shape",
 	"cache_deformer",
 	"cache_file",
+	"nurbs_curve",
+	"nurbs_surface",
 	"light",
 	"camera",
 	"skeleton",
@@ -6843,6 +6888,20 @@ static bool ufbxwi_init_cache_file(ufbxw_scene *scene, void *data)
 	return true;
 }
 
+static bool ufbxwi_init_nurbs_curve(ufbxw_scene *scene, void *data)
+{
+	ufbxwi_nurbs_curve *nc = (ufbxwi_nurbs_curve*)data;
+	nc->dimension = UFBXW_NURBS_DIMENSION_3D;
+	return true;
+}
+
+static bool ufbxwi_init_nurbs_surface(ufbxw_scene *scene, void *data)
+{
+	ufbxwi_nurbs_surface *ns = (ufbxwi_nurbs_surface*)data;
+	ufbxwi_ignore(ns);
+	return true;
+}
+
 static bool ufbxwi_init_light(ufbxw_scene *scene, void *data)
 {
 	ufbxwi_light *light = (ufbxwi_light*)data;
@@ -7083,6 +7142,16 @@ static const ufbxwi_element_type_desc ufbxwi_element_types[] = {
 	{
 		UFBXW_ELEMENT_CACHE_FILE, UFBXWI_TOKEN_NONE, UFBXWI_TOKEN_EMPTY, UFBXWI_Cache, UFBXWI_Cache, UFBXWI_FbxCache,
 		ufbxwi_cache_file_props, ufbxwi_arraycount(ufbxwi_cache_file_props), &ufbxwi_init_cache_file,
+		0,
+	},
+	{
+		UFBXW_ELEMENT_NURBS_CURVE, UFBXWI_TOKEN_NONE, UFBXWI_NurbsCurve, UFBXWI_Geometry, UFBXWI_Geometry, UFBXWI_TOKEN_NONE,
+		NULL, 0, &ufbxwi_init_nurbs_curve,
+		0,
+	},
+	{
+		UFBXW_ELEMENT_NURBS_SURFACE, UFBXWI_TOKEN_NONE, UFBXWI_NurbsSurface, UFBXWI_Geometry, UFBXWI_Geometry, UFBXWI_TOKEN_NONE,
+		NULL, 0, &ufbxwi_init_nurbs_surface,
 		0,
 	},
 	{
@@ -8108,6 +8177,8 @@ static ufbxwi_forceinline ufbxwi_blend_channel *ufbxwi_get_blend_channel(ufbxw_s
 static ufbxwi_forceinline ufbxwi_blend_shape *ufbxwi_get_blend_shape(ufbxw_scene *scene, ufbxw_blend_shape id) { return (ufbxwi_blend_shape*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_BLEND_SHAPE); }
 static ufbxwi_forceinline ufbxwi_cache_deformer *ufbxwi_get_cache_deformer(ufbxw_scene *scene, ufbxw_cache_deformer id) { return (ufbxwi_cache_deformer*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CACHE_DEFORMER); }
 static ufbxwi_forceinline ufbxwi_cache_file *ufbxwi_get_cache_file(ufbxw_scene *scene, ufbxw_cache_file id) { return (ufbxwi_cache_file*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CACHE_FILE); }
+static ufbxwi_forceinline ufbxwi_nurbs_curve *ufbxwi_get_nurbs_curve(ufbxw_scene *scene, ufbxw_nurbs_curve id) { return (ufbxwi_nurbs_curve*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_NURBS_CURVE); }
+static ufbxwi_forceinline ufbxwi_nurbs_surface *ufbxwi_get_nurbs_surface(ufbxw_scene *scene, ufbxw_nurbs_surface id) { return (ufbxwi_nurbs_surface*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_NURBS_SURFACE); }
 static ufbxwi_forceinline ufbxwi_light *ufbxwi_get_light(ufbxw_scene *scene, ufbxw_light id) { return (ufbxwi_light*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_LIGHT); }
 static ufbxwi_forceinline ufbxwi_camera *ufbxwi_get_camera(ufbxw_scene *scene, ufbxw_camera id) { return (ufbxwi_camera*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_CAMERA); }
 static ufbxwi_forceinline ufbxwi_bind_pose *ufbxwi_get_bind_pose(ufbxw_scene *scene, ufbxw_bind_pose id) { return (ufbxwi_bind_pose*)ufbxwi_get_typed_element(scene, id.id, UFBXW_ELEMENT_BIND_POSE); }
@@ -8589,18 +8660,21 @@ static size_t ufbxwi_stream_real_one(void *user, ufbxw_real *dst, size_t dst_siz
 	return dst_size;
 }
 
-static ufbxwi_mesh_attribute *ufbxwi_edit_mesh_attribute(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set)
+static ufbxwi_mesh_attribute *ufbxwi_edit_mesh_attribute(ufbxw_scene *scene, ufbxw_id id, ufbxw_mesh_attribute attribute, int32_t set)
 {
-	ufbxwi_mesh *md = ufbxwi_get_mesh(scene, mesh);
-	if (!md) return NULL;
+	ufbxw_element_type type = ufbxwi_id_type(id);
+	ufbxwi_check(type == UFBXW_ELEMENT_MESH || type == UFBXW_ELEMENT_NURBS_SURFACE, NULL);
 
-	ufbxwi_for_list(ufbxwi_mesh_attribute, attrib, md->attributes) {
+	ufbxwi_geometry *geom = (ufbxwi_geometry*)ufbxwi_get_element(scene, id);
+	if (!geom) return NULL;
+
+	ufbxwi_for_list(ufbxwi_mesh_attribute, attrib, geom->attributes) {
 		if (attrib->attribute == attribute && attrib->set == set) {
 			return attrib;
 		}
 	}
 
-	ufbxwi_mesh_attribute *attrib = ufbxwi_list_push_zero(&scene->ator, &md->attributes, ufbxwi_mesh_attribute);
+	ufbxwi_mesh_attribute *attrib = ufbxwi_list_push_zero(&scene->ator, &geom->attributes, ufbxwi_mesh_attribute);
 	ufbxwi_check(attrib, NULL);
 
 	attrib->attribute = attribute;
@@ -8681,6 +8755,35 @@ static void ufbxwi_generate_indices(ufbxw_scene *scene, ufbxw_mesh_attribute_des
 
 	desc->values = ufbxwi_to_user_buffer(&scene->buffers, value_buffer);
 	desc->indices = index_buffer.id;
+}
+
+static void ufbxwi_set_mesh_attribute(ufbxw_scene *scene, ufbxw_id id, ufbxw_mesh_attribute attribute, int32_t set, const ufbxw_mesh_attribute_desc *desc)
+{
+	ufbxw_assert(desc);
+
+	ufbxwi_mesh_attribute *attrib = ufbxwi_edit_mesh_attribute(scene, id, attribute, set);
+	if (!attrib) return;
+
+	const ufbxwi_mesh_attribute_info *attrib_info = &ufbxwi_mesh_attribute_infos[attrib->attribute];
+
+	ufbxw_mesh_attribute_desc d = *desc;
+	if (d.generate_indices && !d.indices) {
+		ufbxwi_generate_indices(scene, &d);
+	}
+
+	// TODO: Check forbid/require indices, or bypass
+
+	if ((attrib_info->flags & UFBXWI_MESH_ATTRIBUTE_FLAG_HAS_VALUES_W) != 0 && !d.values_w) {
+		size_t values_count = ufbxwi_get_buffer_size(&scene->buffers, d.values);
+		ufbxw_real_buffer values_w = ufbxw_external_real_stream(scene, &ufbxwi_stream_real_one, NULL, values_count);
+		d.values_w = values_w.id;
+	}
+
+	attrib->mapping = desc->mapping;
+	ufbxwi_intern_string_str(&scene->string_pool, &attrib->name, d.name);
+	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->values, d.values);
+	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->indices, d.indices);
+	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->values_w, d.values_w);
 }
 
 // -- Material
@@ -11389,39 +11492,13 @@ static ufbxw_buffer_id ufbxwi_create_polygon_vertex_index_stream(ufbxwi_buffer_p
 	return index_buffer;
 }
 
-static void ufbxwi_save_mesh_data(ufbxwi_save_context *sc, ufbxwi_element *element)
+static void ufbxwi_save_geometry(ufbxwi_save_context *sc, ufbxwi_geometry *geom)
 {
-	ufbxwi_mesh *mesh = (ufbxwi_mesh*)element;
-
-	const ufbxw_subdivision_options *subdivision = &mesh->subdivision;
-	if (subdivision->enabled) {
-		ufbxwi_dom_value(sc, "Smoothness", "I", (int32_t)subdivision->display_mode);
-		ufbxwi_dom_value(sc, "PreviewDivisionLevels", "I", (int32_t)subdivision->preview_levels);
-		ufbxwi_dom_value(sc, "RenderDivisionLevels", "I", (int32_t)subdivision->render_levels);
-		ufbxwi_dom_value(sc, "DisplaySubdivisions", "I", (int32_t)subdivision->display_subdivisions);
-		ufbxwi_dom_value(sc, "BoundaryRule", "I", (int32_t)subdivision->boundary);
-		ufbxwi_dom_value(sc, "PreserveBorders", "I", (int32_t)subdivision->preserve_borders);
-		ufbxwi_dom_value(sc, "PreserveHardEdges", "I", (int32_t)subdivision->preserve_hard_edges);
-		ufbxwi_dom_value(sc, "PropagateEdgeHardness", "I", (int32_t)subdivision->propagate_edge_hardness);
-	}
-
-	ufbxwi_dom_array(sc, "Vertices", mesh->vertices.id);
-
-	if (mesh->polygon_vertex_index.id != 0) {
-		ufbxwi_dom_array(sc, "PolygonVertexIndex", mesh->polygon_vertex_index.id);
-	} else {
-		ufbxw_buffer_id index_buffer = ufbxwi_create_polygon_vertex_index_stream(&sc->buffers, mesh->vertex_indices, mesh->face_offsets);
-		ufbxwi_check(index_buffer);
-		ufbxwi_dom_array(sc, "PolygonVertexIndex", index_buffer);
-	}
-
-	ufbxwi_dom_array(sc, "Edges", mesh->edges.id);
-
 	ufbxwi_dom_value(sc, "GeometryVersion", "I", 124);
 
-	ufbxwi_check(ufbxwi_list_resize_uninit(&sc->ator, &sc->tmp_attributes, ufbxwi_mesh_attribute*, mesh->attributes.count));
-	for (size_t i = 0; i < mesh->attributes.count; i++) {
-		sc->tmp_attributes.data[i] = &mesh->attributes.data[i];
+	ufbxwi_check(ufbxwi_list_resize_uninit(&sc->ator, &sc->tmp_attributes, ufbxwi_mesh_attribute*, geom->attributes.count));
+	for (size_t i = 0; i < geom->attributes.count; i++) {
+		sc->tmp_attributes.data[i] = &geom->attributes.data[i];
 	}
 
 	ufbxwi_unstable_sort(sc->tmp_attributes.data, sc->tmp_attributes.count, sizeof(ufbxwi_mesh_attribute*), &ufbxwi_less_mesh_attribute_ptr_order, NULL);
@@ -11472,6 +11549,37 @@ static void ufbxwi_save_mesh_data(ufbxwi_save_context *sc, ufbxwi_element *eleme
 		ufbxwi_dom_close(sc);
 	}
 	if (prev_set > INT32_MIN) ufbxwi_dom_close(sc);
+}
+
+static void ufbxwi_save_mesh_data(ufbxwi_save_context *sc, ufbxwi_element *element)
+{
+	ufbxwi_mesh *mesh = (ufbxwi_mesh*)element;
+
+	const ufbxw_subdivision_options *subdivision = &mesh->subdivision;
+	if (subdivision->enabled) {
+		ufbxwi_dom_value(sc, "Smoothness", "I", (int32_t)subdivision->display_mode);
+		ufbxwi_dom_value(sc, "PreviewDivisionLevels", "I", (int32_t)subdivision->preview_levels);
+		ufbxwi_dom_value(sc, "RenderDivisionLevels", "I", (int32_t)subdivision->render_levels);
+		ufbxwi_dom_value(sc, "DisplaySubdivisions", "I", (int32_t)subdivision->display_subdivisions);
+		ufbxwi_dom_value(sc, "BoundaryRule", "I", (int32_t)subdivision->boundary);
+		ufbxwi_dom_value(sc, "PreserveBorders", "I", (int32_t)subdivision->preserve_borders);
+		ufbxwi_dom_value(sc, "PreserveHardEdges", "I", (int32_t)subdivision->preserve_hard_edges);
+		ufbxwi_dom_value(sc, "PropagateEdgeHardness", "I", (int32_t)subdivision->propagate_edge_hardness);
+	}
+
+	ufbxwi_dom_array(sc, "Vertices", mesh->vertices.id);
+
+	if (mesh->polygon_vertex_index.id != 0) {
+		ufbxwi_dom_array(sc, "PolygonVertexIndex", mesh->polygon_vertex_index.id);
+	} else {
+		ufbxw_buffer_id index_buffer = ufbxwi_create_polygon_vertex_index_stream(&sc->buffers, mesh->vertex_indices, mesh->face_offsets);
+		ufbxwi_check(index_buffer);
+		ufbxwi_dom_array(sc, "PolygonVertexIndex", index_buffer);
+	}
+
+	ufbxwi_dom_array(sc, "Edges", mesh->edges.id);
+
+	ufbxwi_save_geometry(sc, &mesh->geometry);
 }
 
 static void ufbxwi_save_matrix(ufbxwi_save_context *sc, const char *tag, const ufbxw_matrix *matrix)
@@ -11591,6 +11699,70 @@ static void ufbxwi_save_bind_pose(ufbxwi_save_context *sc, ufbxwi_bind_pose *pos
 
 		ufbxwi_dom_close(sc);
 	}
+}
+
+static const char *ufbxwi_nurbs_form(ufbxw_nurbs_topology topology)
+{
+	switch (topology)
+	{
+	case UFBXW_NURBS_TOPOLOGY_OPEN: return "Open";
+	case UFBXW_NURBS_TOPOLOGY_PERIODIC: return "Periodic";
+	case UFBXW_NURBS_TOPOLOGY_CLOSED: return "Closed";
+	default:
+		ufbxwi_unreachable("bad topology");
+		return "";
+	}
+}
+
+static void ufbxwi_save_nurbs_curve(ufbxwi_save_context *sc, ufbxwi_nurbs_curve *curve)
+{
+	bool is_rational = false;
+
+	if (curve->control_points.id) {
+		// `Rational` depends on data, so we must have the actual points here..
+		ufbxwi_check(ufbxwi_buffer_materialize(&sc->buffers, curve->control_points.id));
+
+		ufbxwi_buffer_input input = ufbxwi_get_buffer_input(&sc->buffers, curve->control_points.id);
+		ufbxwi_check(input.type == UFBXWI_BUFFER_TYPE_VEC4);
+
+		const ufbxw_vec4 *points = (const ufbxw_vec4*)ufbxwi_buffer_get_data(&sc->buffers, curve->control_points.id);
+		for (size_t i = 0; i < input.count; i++) {
+			if (points[i].w != 1.0) {
+				is_rational = true;
+				break;
+			}
+		}
+	}
+
+	ufbxwi_dom_value(sc, "GeometryVersion", "I", 124);
+	ufbxwi_dom_value(sc, "Type", "C", "NurbsCurve");
+	ufbxwi_dom_value(sc, "NurbsCurveVersion", "I", 100);
+	ufbxwi_dom_value(sc, "Order", "I", curve->basis.order);
+	ufbxwi_dom_value(sc, "Dimension", "I", (int32_t)curve->dimension);
+	ufbxwi_dom_value(sc, "Form", "C", ufbxwi_nurbs_form(curve->basis.topology));
+	ufbxwi_dom_value(sc, "Rational", "I", is_rational ? 1 : 0);
+	ufbxwi_dom_array(sc, "Points", curve->control_points.id);
+	ufbxwi_dom_array(sc, "KnotVector", curve->basis.knot_vector.id);
+}
+
+static void ufbxwi_save_nurbs_surface(ufbxwi_save_context *sc, ufbxwi_nurbs_surface *surface)
+{
+	// TODO: Expose values
+
+	ufbxwi_dom_value(sc, "Type", "C", "NurbsSurface");
+	ufbxwi_dom_value(sc, "NurbsSurfaceVersion", "I", 100);
+	ufbxwi_dom_value(sc, "SurfaceDisplay", "III", 4, 4, 4); // TODO: ???
+	ufbxwi_dom_value(sc, "NurbsSurfaceOrder", "II", surface->basis_u.order, surface->basis_v.order);
+	ufbxwi_dom_value(sc, "Dimensions", "II", surface->width, surface->height);
+	ufbxwi_dom_value(sc, "Step", "II", 4, 4); // TODO: Expose
+	ufbxwi_dom_value(sc, "Form", "CC", ufbxwi_nurbs_form(surface->basis_u.topology), ufbxwi_nurbs_form(surface->basis_v.topology));
+	ufbxwi_dom_array(sc, "Points", surface->control_points.id);
+	ufbxwi_dom_array(sc, "KnotVectorU", surface->basis_u.knot_vector.id);
+	ufbxwi_dom_array(sc, "KnotVectorV", surface->basis_v.knot_vector.id);
+
+	ufbxwi_save_geometry(sc, &surface->geometry);
+
+	ufbxwi_dom_value(sc, "FlipNormals", "I", 0);
 }
 
 static void ufbxwi_save_binding_table(ufbxwi_save_context *sc, ufbxwi_binding_table *table)
@@ -11921,6 +12093,14 @@ static void ufbxwi_save_element(ufbxwi_save_context *sc, ufbxwi_element *element
 
 	if (type == UFBXW_ELEMENT_BLEND_SHAPE) {
 		ufbxwi_save_blend_shape(sc, (ufbxwi_blend_shape*)element);
+	}
+
+	if (type == UFBXW_ELEMENT_NURBS_CURVE) {
+		ufbxwi_save_nurbs_curve(sc, (ufbxwi_nurbs_curve*)element);
+	}
+
+	if (type == UFBXW_ELEMENT_NURBS_SURFACE) {
+		ufbxwi_save_nurbs_surface(sc, (ufbxwi_nurbs_surface*)element);
 	}
 
 	// TODO: Light, camera
@@ -14047,6 +14227,92 @@ ufbxw_abi void ufbxw_mesh_set_normals_indexed(ufbxw_scene *scene, ufbxw_mesh mes
 	ufbxw_mesh_set_attribute(scene, mesh, UFBXW_MESH_ATTRIBUTE_NORMAL, 0, &desc);
 }
 
+ufbxw_abi ufbxw_nurbs_curve ufbxw_create_nurbs_curve(ufbxw_scene *scene, ufbxw_node node)
+{
+	ufbxw_nurbs_curve curve = { ufbxw_create_element(scene, UFBXW_ELEMENT_NURBS_CURVE) };
+	if (node.id) {
+		ufbxwi_connect(scene, UFBXW_CONNECTION_NODE_ATTRIBUTE, curve.id, node.id, 0);
+	}
+	return curve;
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_basis(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+
+	cd->basis.topology = topology;
+	cd->basis.order = order;
+	ufbxwi_set_buffer_from_user(&scene->buffers, &cd->basis.knot_vector.id, knot_vector.id);
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_dimension(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_nurbs_dimension dimension)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+	cd->dimension = dimension;
+}
+
+ufbxw_abi void ufbxw_nurbs_curve_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_curve curve, ufbxw_vec4_buffer points)
+{
+	ufbxwi_nurbs_curve *cd = ufbxwi_get_nurbs_curve(scene, curve);
+	ufbxwi_check_element(scene, curve.id, cd);
+	ufbxwi_set_buffer_from_user(&scene->buffers, &cd->control_points.id, points.id);
+}
+
+// -- NURBS surface
+
+ufbxw_abi ufbxw_nurbs_surface ufbxw_create_nurbs_surface(ufbxw_scene *scene, ufbxw_node node)
+{
+	ufbxw_nurbs_surface surface = { ufbxw_create_element(scene, UFBXW_ELEMENT_NURBS_SURFACE) };
+	if (node.id) {
+		ufbxwi_connect(scene, UFBXW_CONNECTION_NODE_ATTRIBUTE, surface.id, node.id, 0);
+	}
+	return surface;
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_u(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+	ufbxwi_nurbs_surface *sd = ufbxwi_get_nurbs_surface(scene, surface);
+	ufbxwi_check_element(scene, surface.id, sd);
+
+	sd->basis_u.topology = topology;
+	sd->basis_u.order = order;
+	ufbxwi_set_buffer_from_user(&scene->buffers, &sd->basis_u.knot_vector.id, knot_vector.id);
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_basis_v(ufbxw_scene *scene, ufbxw_nurbs_surface surface, ufbxw_nurbs_topology topology, uint32_t order, ufbxw_real_buffer knot_vector)
+{
+	ufbxwi_nurbs_surface *sd = ufbxwi_get_nurbs_surface(scene, surface);
+	ufbxwi_check_element(scene, surface.id, sd);
+
+	sd->basis_v.topology = topology;
+	sd->basis_v.order = order;
+	ufbxwi_set_buffer_from_user(&scene->buffers, &sd->basis_v.knot_vector.id, knot_vector.id);
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_surface surface, uint32_t width, uint32_t height, ufbxw_vec4_buffer points)
+{
+	ufbxwi_nurbs_surface *sd = ufbxwi_get_nurbs_surface(scene, surface);
+	ufbxwi_check_element(scene, surface.id, sd);
+
+	sd->width = (int32_t)width;
+	sd->height = (int32_t)height;
+	ufbxwi_set_buffer_from_user(&scene->buffers, &sd->control_points.id, points.id);
+}
+
+ufbxw_abi void ufbxw_nurbs_surface_set_single_material(ufbxw_scene *scene, ufbxw_nurbs_surface surface, int32_t material_index)
+{
+	ufbxw_mesh_attribute_desc desc = { 0 };
+	if (material_index == 0) {
+		desc.indices = ufbxw_external_int_array(scene, (const int32_t*)&ufbxwi_prop_default_data.zero.int32, 1).id;
+	} else {
+		desc.indices = ufbxw_copy_int_array(scene, &material_index, 1).id;
+	}
+	desc.mapping = UFBXW_ATTRIBUTE_MAPPING_ALL_SAME;
+	ufbxwi_set_mesh_attribute(scene, surface.id, UFBXW_MESH_ATTRIBUTE_MATERIAL, 0, &desc);
+}
+
 ufbxw_abi ufbxw_light ufbxw_create_light(ufbxw_scene *scene, ufbxw_node node)
 {
 	ufbxw_light light = { ufbxw_create_element(scene, UFBXW_ELEMENT_LIGHT) };
@@ -14281,31 +14547,7 @@ ufbxw_abi ufbxw_subdivision_options ufbxw_mesh_get_subdivision_options(ufbxw_sce
 
 ufbxw_abi void ufbxw_mesh_set_attribute(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set, const ufbxw_mesh_attribute_desc *desc)
 {
-	ufbxw_assert(desc);
-
-	ufbxwi_mesh_attribute *attrib = ufbxwi_edit_mesh_attribute(scene, mesh, attribute, set);
-	if (!attrib) return;
-
-	const ufbxwi_mesh_attribute_info *attrib_info = &ufbxwi_mesh_attribute_infos[attrib->attribute];
-
-	ufbxw_mesh_attribute_desc d = *desc;
-	if (d.generate_indices && !d.indices) {
-		ufbxwi_generate_indices(scene, &d);
-	}
-
-	// TODO: Check forbid/require indices, or bypass
-
-	if ((attrib_info->flags & UFBXWI_MESH_ATTRIBUTE_FLAG_HAS_VALUES_W) != 0 && !d.values_w) {
-		size_t values_count = ufbxwi_get_buffer_size(&scene->buffers, d.values);
-		ufbxw_real_buffer values_w = ufbxw_external_real_stream(scene, &ufbxwi_stream_real_one, NULL, values_count);
-		d.values_w = values_w.id;
-	}
-
-	attrib->mapping = desc->mapping;
-	ufbxwi_intern_string_str(&scene->string_pool, &attrib->name, d.name);
-	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->values, d.values);
-	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->indices, d.indices);
-	ufbxwi_set_buffer_from_user(&scene->buffers, &attrib->values_w, d.values_w);
+	ufbxwi_set_mesh_attribute(scene, mesh.id, attribute, set, desc);
 }
 
 ufbxw_abi void ufbxw_mesh_set_attribute_name(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set, const char *name)
@@ -14315,7 +14557,7 @@ ufbxw_abi void ufbxw_mesh_set_attribute_name(ufbxw_scene *scene, ufbxw_mesh mesh
 
 ufbxw_abi void ufbxw_mesh_set_attribute_name_len(ufbxw_scene *scene, ufbxw_mesh mesh, ufbxw_mesh_attribute attribute, int32_t set, const char *name, size_t name_len)
 {
-	ufbxwi_mesh_attribute *attrib = ufbxwi_edit_mesh_attribute(scene, mesh, attribute, set);
+	ufbxwi_mesh_attribute *attrib = ufbxwi_edit_mesh_attribute(scene, mesh.id, attribute, set);
 	if (!attrib) return;
 	ufbxwi_intern_string(&scene->string_pool, &attrib->name, name, name_len);
 }
