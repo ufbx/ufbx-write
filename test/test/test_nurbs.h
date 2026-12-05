@@ -27,6 +27,26 @@ UFBXWT_SCENE_CHECK(nurbs_curve_simple)
 
 	ufbx_nurbs_curve *curve = ufbx_as_nurbs_curve(node->attrib);
 	ufbxwt_assert(curve);
+	ufbxwt_assert(curve->basis.valid);
+	ufbxwt_assert(curve->basis.order == 3);
+	ufbxwt_assert(!curve->basis.is_2d);
+	ufbxwt_assert(curve->basis.topology == UFBX_NURBS_TOPOLOGY_OPEN);
+
+	ufbx_real knots[] = { 0, 0, 0, 1, 1, 1 };
+	ufbxwt_assert(curve->basis.knot_vector.count == ufbxwt_arraycount(knots));
+	for (size_t i = 0; i < ufbxwt_arraycount(knots); i++) {
+		ufbxwt_assert(curve->basis.knot_vector.data[i] == knots[i]);
+	}
+
+	ufbx_vec4 points[] = {
+		{ -1.0f, 0.0f, 0.0f, 1.0f },
+		{ 0.0f, 1.0f, 0.0f, 1.0f },
+		{ 1.0f, 0.0f, 1.0f, 1.0f },
+	};
+	ufbxwt_assert(curve->control_points.count == ufbxwt_arraycount(points));
+	for (size_t i = 0; i < ufbxwt_arraycount(points); i++) {
+		ufbxwt_assert_close_uvec4(err, curve->control_points.data[i], points[i]);
+	}
 }
 #endif
 
@@ -67,5 +87,42 @@ UFBXWT_SCENE_CHECK(nurbs_surface_simple)
 
 	ufbx_nurbs_surface *surface = ufbx_as_nurbs_surface(node->attrib);
 	ufbxwt_assert(surface);
+
+	ufbx_real knots[] = { 0, 0, 0, 1, 1, 1 };
+	for (size_t i = 0; i < 2; i++) {
+		const ufbx_nurbs_basis *basis = i == 0 ? &surface->basis_u : &surface->basis_v;
+		ufbxwt_assert(basis->valid);
+		ufbxwt_assert(basis->order == 3);
+		ufbxwt_assert(basis->topology == UFBX_NURBS_TOPOLOGY_OPEN);
+		ufbxwt_assert(basis->knot_vector.count == ufbxwt_arraycount(knots));
+		for (size_t i = 0; i < ufbxwt_arraycount(knots); i++) {
+			ufbxwt_assert(basis->knot_vector.data[i] == knots[i]);
+		}
+	}
+
+	ufbx_vec4 points[] = {
+		{ -1.0f, 0.0f, -1.0f, 1.0f },
+		{ 0.0f, -1.0f, -1.0f, 1.0f },
+		{ +1.0f, 0.0f, -1.0f, 1.0f },
+		{ -1.0f, 1.0f, 0.0f, 1.0f },
+		{ 0.0f, 2.0f, 0.0f, 1.0f },
+		{ +1.0f, 1.0f, 0.0f, 1.0f },
+		{ -1.0f, 0.0f, 1.0f, 1.0f },
+		{ 0.0f, -1.0f, 1.0f, 1.0f },
+		{ +1.0f, 0.0f, 1.0f, 1.0f },
+	};
+	ufbxwt_assert(surface->num_control_points_u == 3);
+	ufbxwt_assert(surface->num_control_points_v == 3);
+	ufbxwt_assert(surface->control_points.count == ufbxwt_arraycount(points));
+	for (size_t i = 0; i < ufbxwt_arraycount(points); i++) {
+		ufbxwt_assert_close_uvec4(err, surface->control_points.data[i], points[i]);
+	}
+
+	ufbxwt_assert(node->materials.count == 1);
+	ufbx_dom_node *layer = ufbx_dom_find(surface->element.dom_node, "LayerElementMaterial");
+	ufbxwt_assert(layer);
+	ufbx_int32_list materials = ufbx_dom_as_int32_list(ufbx_dom_find(layer, "Materials"));
+	ufbxwt_assert(materials.count == 1);
+	ufbxwt_assert(materials.data[0] == 0);
 }
 #endif
