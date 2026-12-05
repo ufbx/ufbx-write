@@ -1203,7 +1203,7 @@ ufbxw_abi void ufbxw_nurbs_surface_set_basis_v(ufbxw_scene *scene, ufbxw_nurbs_s
 
 ufbxw_abi void ufbxw_nurbs_surface_set_control_points(ufbxw_scene *scene, ufbxw_nurbs_surface surface, uint32_t width, uint32_t height, ufbxw_vec4_buffer points);
 
-ufbxw_abi void ufbxw_nurbs_surface_set_single_material(ufbxw_scene *scene, ufbxw_nurbs_surface mesh, int32_t material_index);
+ufbxw_abi void ufbxw_nurbs_surface_set_single_material(ufbxw_scene *scene, ufbxw_nurbs_surface surface, int32_t material_index);
 
 // -- Light
 
