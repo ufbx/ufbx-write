@@ -11716,8 +11716,6 @@ static const char *ufbxwi_nurbs_form(ufbxw_nurbs_topology topology)
 
 static void ufbxwi_save_nurbs_curve(ufbxwi_save_context *sc, ufbxwi_nurbs_curve *curve)
 {
-	ufbxw_scene *scene = sc->scene;
-
 	bool is_rational = false;
 
 	if (curve->control_points.id) {
