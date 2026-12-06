@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <string.h>
 #include <vector>
 
 static void ufbxwt_assert_fail(const char *file, uint32_t line, const char *expr) {
@@ -54,12 +55,12 @@ struct benchmark_decompress_result {
 	size_t compressed_bytes;
 };
 
-benchmark_decompress_result benchmark_decompress(const test_file &file)
+benchmark_decompress_result benchmark_decompress(const test_file &file, size_t first_impl)
 {
 	benchmark_decompress_result result = { };
 	ufbxwte_deflate_decompressor dc[UFBXWTE_DEFLATE_IMPL_COUNT] = { };
 
-	for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 		ufbxwt_deflate_init_decompressor(&dc[impl], (ufbxwte_deflate_impl)impl);
 		result.min_delta[impl] = UINT64_MAX;
 		result.max_delta[impl] = 0;
@@ -78,7 +79,7 @@ benchmark_decompress_result benchmark_decompress(const test_file &file)
 	}
 
 	for (size_t round = 0; round < 3; round++) {
-		for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+		for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 			const uint64_t pre = cputime_cpu_tick();
 			for (const test_array &arr : file.arrays) {
 				void *dst = g_dst_buffer.data();
@@ -101,7 +102,7 @@ benchmark_decompress_result benchmark_decompress(const test_file &file)
 		}
 	}
 
-	for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 		ufbxwte_deflate_free_decompressor(&dc[impl]);
 	}
 
@@ -115,12 +116,12 @@ struct benchmark_compress_result {
 	size_t uncompressed_bytes;
 };
 
-benchmark_compress_result benchmark_compress(const test_file &file, int32_t level)
+benchmark_compress_result benchmark_compress(const test_file &file, int32_t level, size_t first_impl)
 {
 	benchmark_compress_result result = { };
 	ufbxwte_deflate_compressor cc[UFBXWTE_DEFLATE_IMPL_COUNT] = { };
 
-	for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 		ufbxwt_deflate_init_compressor(&cc[impl], (ufbxwte_deflate_impl)impl, level);
 		result.min_delta[impl] = UINT64_MAX;
 		result.max_delta[impl] = 0;
@@ -153,7 +154,7 @@ benchmark_compress_result benchmark_compress(const test_file &file, int32_t leve
 	}
 
 	for (size_t round = 0; round < 3; round++) {
-		for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+		for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 			size_t total_size = 0;
 			const uint64_t pre = cputime_cpu_tick();
 
@@ -191,7 +192,7 @@ benchmark_compress_result benchmark_compress(const test_file &file, int32_t leve
 		}
 	}
 
-	for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 		ufbxwte_deflate_free_compressor(&cc[impl]);
 	}
 
@@ -200,11 +201,122 @@ benchmark_compress_result benchmark_compress(const test_file &file, int32_t leve
 	return result;
 }
 
+static const size_t max_tiny_input_size = 1024;
+static const size_t max_tiny_samples = 64;
+
+struct tiny_sample
+{
+	std::vector<char> bytes;
+};
+
+static size_t load_tiny_samples(const std::vector<test_file> &files, ufbxwte_deflate_decompressor *dc, size_t min_size, size_t max_size, tiny_sample *samples)
+{
+	size_t num_samples = 0;
+	std::vector<char> src;
+	for (const test_file &file : files) {
+		FILE *f = NULL;
+		for (const test_array &arr : file.arrays) {
+			if (arr.uncompressed_size < min_size || arr.uncompressed_size > max_size) continue;
+			if (!f) {
+				f = fopen(file.data_path, "rb");
+				ufbxwt_assert(f);
+			}
+			src.resize(arr.compressed_size);
+			ufbxwt_assert(fseek(f, arr.offset, SEEK_SET) == 0);
+			size_t num_read = fread(src.data(), 1, src.size(), f);
+			ufbxwt_assert(num_read == src.size());
+
+			tiny_sample *sample = &samples[num_samples++];
+			sample->bytes.resize(arr.uncompressed_size);
+			size_t size = ufbxwte_deflate_decompress(dc, sample->bytes.data(), sample->bytes.size(), src.data(), src.size());
+			ufbxwt_assert(size == sample->bytes.size());
+			if (num_samples == max_tiny_samples) break;
+		}
+		if (f) {
+			fclose(f);
+		}
+		if (num_samples == max_tiny_samples) break;
+	}
+	return num_samples;
+}
+
+static void benchmark_compress_tiny(const std::vector<test_file> &files, int32_t level, size_t first_impl)
+{
+	const size_t min_calls = 4096;
+	ufbxwte_deflate_decompressor dc = { };
+	ufbxwt_assert(ufbxwt_deflate_init_decompressor(&dc, UFBXWTE_DEFLATE_LIBDEFLATE));
+
+	ufbxwte_deflate_compressor cc[UFBXWTE_DEFLATE_IMPL_COUNT] = { };
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+		ufbxwt_assert(ufbxwt_deflate_init_compressor(&cc[impl], (ufbxwte_deflate_impl)impl, level));
+	}
+
+	tiny_sample samples[max_tiny_samples];
+	char compressed[max_tiny_input_size * 2];
+	char check[max_tiny_input_size];
+	bool found_samples = false;
+	for (size_t min_size = 8; min_size < max_tiny_input_size; min_size *= 2) {
+		size_t upper = min_size * 2;
+		size_t max_size = upper == max_tiny_input_size ? upper : upper - 1;
+		size_t num_samples = load_tiny_samples(files, &dc, min_size, max_size, samples);
+		printf("\n%zu-%zu bytes (%zu arrays)\n", min_size, max_size, num_samples);
+		if (num_samples == 0) continue;
+
+		found_samples = true;
+		const size_t repeats = (min_calls + num_samples - 1) / num_samples;
+		const size_t num_calls = repeats * num_samples;
+		for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+			size_t total_size = 0;
+			for (size_t i = 0; i < num_samples; i++) {
+				const tiny_sample *sample = &samples[i];
+				const void *src = sample->bytes.data();
+				size_t size = sample->bytes.size();
+				size_t compressed_size = ufbxwte_deflate_compress(&cc[impl], compressed, sizeof(compressed), src, size);
+				ufbxwt_assert(compressed_size <= sizeof(compressed));
+				ufbxwt_assert(ufbxwte_deflate_decompress(&dc, check, size, compressed, compressed_size) == size);
+				ufbxwt_assert(memcmp(check, src, size) == 0);
+				total_size += compressed_size;
+			}
+
+			uint64_t min_delta = UINT64_MAX;
+			for (size_t round = 0; round < 3; round++) {
+				const uint64_t pre = cputime_cpu_tick();
+				for (size_t repeat = 0; repeat < repeats; repeat++) {
+					for (size_t i = 0; i < num_samples; i++) {
+						const tiny_sample *sample = &samples[i];
+						const void *src = sample->bytes.data();
+						size_t src_size = sample->bytes.size();
+						ufbxwte_deflate_compress(&cc[impl], compressed, sizeof(compressed), src, src_size);
+					}
+				}
+				const uint64_t post = cputime_cpu_tick();
+				const uint64_t delta = post - pre;
+				if (delta < min_delta) min_delta = delta;
+			}
+
+			double ns_per_array = cputime_cpu_delta_to_sec(NULL, min_delta) * 1e9 / (double)num_calls;
+			printf("%8s: %.2f ns/array, %.2f output bytes/array\n",
+				deflate_impl_name[impl], ns_per_array, (double)total_size / (double)num_samples);
+		}
+	}
+
+	for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+		ufbxwte_deflate_free_compressor(&cc[impl]);
+	}
+	ufbxwte_deflate_free_decompressor(&dc);
+	if (!found_samples) {
+		fprintf(stderr, "--compress-tiny found no arrays between 8 and 1024 bytes in the index\n");
+		exit(1);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *index_path = nullptr;
 	bool do_decompress = false;
 	bool do_compress = false;
+	bool do_compress_tiny = false;
+	size_t first_impl = UFBXWTE_DEFLATE_ZLIB;
 	int32_t compression_level = 6;
 
 	im_arg_begin_c(argc, argv);
@@ -220,12 +332,23 @@ int main(int argc, char **argv)
 		if (im_arg("--compress", "benchmark compression")) {
 			do_compress = true;
 		}
+		if (im_arg("--compress-tiny", "benchmark compression on tiny inputs")) {
+			do_compress_tiny = true;
+		}
 		if (im_arg("--level level", "compression level")) {
 			compression_level = im_arg_int(0);
 		}
 		if (im_arg("--index path", "path to index.json")) {
 			index_path = im_arg_str(0);
 		}
+		if (im_arg("--skip-zlib", "skip the zlib codec")) {
+			first_impl = UFBXWTE_DEFLATE_LIBDEFLATE;
+		}
+	}
+
+	if (do_compress_tiny && !index_path) {
+		fprintf(stderr, "--compress-tiny requires --index\n");
+		return 1;
 	}
 
 	cputime_begin_init();
@@ -286,9 +409,9 @@ int main(int argc, char **argv)
 
 	if (do_decompress) {
 		for (const test_file &file : test_files) {
-			benchmark_decompress_result result = benchmark_decompress(file);
+			benchmark_decompress_result result = benchmark_decompress(file, first_impl);
 			printf("\n%s\n", file.source_path);
-			for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+			for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 				double time = (double)cputime_cpu_delta_to_sec(NULL, result.min_delta[impl]);
 				printf("%8s: %.2fms (%.2fns/b)\n", deflate_impl_name[impl], time * 1e3, time * 1e9 / (double)result.uncompressed_bytes);
 			}
@@ -297,14 +420,18 @@ int main(int argc, char **argv)
 
 	if (do_compress) {
 		for (const test_file &file : test_files) {
-			benchmark_compress_result result = benchmark_compress(file, compression_level);
+			benchmark_compress_result result = benchmark_compress(file, compression_level, first_impl);
 			printf("\n%s\n", file.source_path);
-			for (size_t impl = 0; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
+			for (size_t impl = first_impl; impl < UFBXWTE_DEFLATE_IMPL_COUNT; impl++) {
 				double time = (double)cputime_cpu_delta_to_sec(NULL, result.min_delta[impl]);
 				double size = (double)result.compressed_bytes[impl] / (double)result.uncompressed_bytes;
 				printf("%8s: %.2fms, %.2f%%\n", deflate_impl_name[impl], time * 1e3, size * 100.0);
 			}
 		}
+	}
+
+	if (do_compress_tiny) {
+		benchmark_compress_tiny(test_files, compression_level, first_impl);
 	}
 
 	jsi_free(root);
