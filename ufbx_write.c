@@ -1792,6 +1792,10 @@ typedef struct {
 	int8_t force_block_type;
 	bool has_static_huff;
 
+	bool force_slow;
+	uint32_t hash3_bits;
+	uint32_t hash4_bits;
+
 	ufbxwi_deflate_encoder_state state;
 
 	void *allocator;
@@ -1866,11 +1870,33 @@ static ufbxwi_noinline void ufbxwi_deflate_encoder_reset_imp(ufbxwi_deflate_enco
 	ud->dst_bits = 0;
 	ud->dst_num_bits = 0;
 
+	ud->force_slow = false;
+
+	uint32_t hash3_bits = UFBXWI_DEFLATE_HASH3_BITS;
+	uint32_t hash4_bits = UFBXWI_DEFLATE_HASH4_BITS;
+
+	// Use smaller hash tables for small inputs, but only for ones that are small enough
+	// to not benefit from the fast matchfinder, as that uses the static hash bit widths.
+	if (src_size <= 256) {
+		while (hash3_bits > 4 && ((size_t)1 << hash3_bits) / 4 > src_size) {
+			hash3_bits -= 1;
+		}
+		while (hash4_bits > 4 && ((size_t)1 << hash4_bits) / 4 > src_size) {
+			hash4_bits -= 1;
+		}
+	}
+
+	ud->hash3_bits = hash3_bits;
+	ud->hash4_bits = hash4_bits;
+	if (hash3_bits < UFBXWI_DEFLATE_HASH3_BITS || hash4_bits < UFBXWI_DEFLATE_HASH4_BITS) {
+		ud->force_slow = true;
+	}
+
 	// TODO: Vectorize
-	for (size_t i = 0; i < (1 << UFBXWI_DEFLATE_HASH3_BITS); i++) {
+	for (size_t i = 0; i < ((size_t)1 << hash3_bits); i++) {
 		ud->hash3_tab[i] = (uint32_t)-0x10000;
 	}
-	for (size_t i = 0; i < (1 << UFBXWI_DEFLATE_HASH4_BITS); i++) {
+	for (size_t i = 0; i < ((size_t)1 << hash4_bits); i++) {
 		ud->hash4_tab[i] = -0x10000;
 	}
 }
@@ -1987,10 +2013,12 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 	ufbxwi_lz_pos read_pos = ud->read_pos;
 	const char *data = (const char*)ud->data;
 	const char *data_end = data + end_pos;
+	const uint32_t hash3_bits = ud->hash3_bits;
+	const uint32_t hash4_bits = ud->hash4_bits;
 
 	while (read_pos < end_pos) {
-		const uint32_t hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-		const uint32_t hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+		const uint32_t hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+		const uint32_t hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 
 		ufbxwi_lz_pos match3_pos = (ufbxwi_lz_pos)ud->hash3_tab[hash3];
 
@@ -2053,8 +2081,8 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 
 				read_pos++;
 				while (read_pos < match_end_pos) {
-					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 					match_pos = (ufbxwi_lz_pos)ud->hash4_tab[match_hash4];
 					ud->hash3_tab[match_hash3] = (uint32_t)read_pos;
 					ud->hash4_tab[match_hash4] = (int32_t)read_pos;
@@ -2076,8 +2104,8 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 
 				read_pos++;
 				for (size_t i = 0; i < 2; i++) {
-					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 					match_pos = (ufbxwi_lz_pos)ud->hash4_tab[match_hash4];
 					ud->hash3_tab[match_hash3] = (uint32_t)read_pos;
 					ud->hash4_tab[match_hash4] = (int32_t)read_pos;
@@ -2276,7 +2304,7 @@ static ufbxwi_noinline void ufbxwi_find_matches(ufbxwi_deflate_encoder *ud, ufbx
 			fast_end_pos = slow_end_pos;
 		}
 
-		if (ud->read_pos < fast_end_pos) {
+		if (ud->read_pos < fast_end_pos && !ud->force_slow) {
 			ufbxwi_find_matches_fast(ud, fast_end_pos);
 		} else {
 			ufbxwi_find_matches_slow(ud, slow_end_pos);
