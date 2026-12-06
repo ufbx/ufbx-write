@@ -10900,8 +10900,7 @@ static void ufbxwi_binary_dom_write_array(ufbxwi_save_context *sc, const char *t
 	uint32_t encoding = 0;
 
 	// Don't deflate tiny buffers
-	// TODO: Determine a better cutoff point
-	if (data_size >= 32 && sc->opts.deflate.create_cb.fn && !sc->opts.disable_compression) {
+	if (data_size >= sc->opts.deflate_min_bytes && sc->opts.deflate.create_cb.fn && !sc->opts.disable_compression) {
 		encoding = 1;
 	}
 
@@ -12817,8 +12816,14 @@ static void ufbxwi_save_imp(ufbxwi_save_context *sc, ufbxw_write_stream *stream,
 	}
 
 	// TODO: Determine these somehow
+	if (sc->opts.deflate_min_bytes == 0) {
+		// By default, leave everything <= 128b uncompressed.
+		// This is adventageous as there are a lot of 64bit 4x4 matrix arrays that are exactly 128 bytes.
+		// Matrix-heavy files can grow substantially, but this makes both encoding and decoding much more efficient for these files.
+		sc->opts.deflate_min_bytes = 129;
+	}
 	if (sc->opts.threaded_min_deflate_bytes == 0) {
-		sc->opts.threaded_min_deflate_bytes = 512;
+		sc->opts.threaded_min_deflate_bytes = 32;
 	}
 	if (sc->opts.threaded_min_ascii_floats == 0) {
 		sc->opts.threaded_min_ascii_floats = 128;
