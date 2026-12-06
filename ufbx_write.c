@@ -1668,15 +1668,31 @@ static void ufbxwi_build_huffman(ufbxwi_huff_symbol *symbols, const uint16_t *co
 
 	uint32_t bias = 0;
 	for (;;) {
-		for (uint32_t i = 0; i < num_symbols; i++) {
-			nodes[i].index = (uint16_t)i;
-			nodes[i].parent = UINT16_MAX;
-			nodes[i].count = counts[i] ? counts[i] + bias : 0;
-		}
-		ufbxwi_sort_huff_symbols(nodes, num_symbols);
+		memset(symbols, 0, num_symbols * sizeof(ufbxwi_huff_symbol));
 
-		uint32_t cs = 0, ce = num_symbols, qs = 512, qe = qs;
-		while (cs + 2 < ce && nodes[cs].count == 0) cs++;
+		uint32_t num_nodes = 0;
+		for (uint32_t i = 0; i < num_symbols; i++) {
+			if (counts[i] == 0) continue;
+			nodes[num_nodes].index = (uint16_t)i;
+			nodes[num_nodes].parent = UINT16_MAX;
+			nodes[num_nodes].count = counts[i] + bias;
+			num_nodes++;
+		}
+
+		// We need at least two symbols for the tree..
+		if (num_nodes < 2) {
+			for (uint32_t i = 0; num_nodes < 2 && i < num_symbols; i++) {
+				if (counts[i] != 0) continue;
+				nodes[num_nodes].index = (uint16_t)i;
+				nodes[num_nodes].parent = UINT16_MAX;
+				nodes[num_nodes].count = 0;
+				num_nodes++;
+			}
+		}
+
+		ufbxwi_sort_huff_symbols(nodes, num_nodes);
+
+		uint32_t cs = 0, ce = num_nodes, qs = 512, qe = qs;
 		while (ce-cs + qe-qs > 1) {
 			uint32_t a = ce-cs > 0 && (qe-qs == 0 || nodes[cs].count < nodes[qs].count) ? cs++ : qs++;
 			uint32_t b = ce-cs > 0 && (qe-qs == 0 || nodes[cs].count < nodes[qs].count) ? cs++ : qs++;
@@ -1690,7 +1706,7 @@ static void ufbxwi_build_huffman(ufbxwi_huff_symbol *symbols, const uint16_t *co
 		bool fail = false;
 		uint32_t length_counts[16] = { 0 };
 		uint32_t length_codes[16] = { 0 };
-		for (uint32_t i = 0; i < num_symbols; i++) {
+		for (uint32_t i = 0; i < num_nodes; i++) {
 			uint32_t len = 0;
 			for (uint32_t a = nodes[i].parent; a != UINT16_MAX; a = nodes[a].parent) len++;
 			if (len > max_bits) { fail = true; break; }
@@ -1792,6 +1808,10 @@ typedef struct {
 	int8_t force_block_type;
 	bool has_static_huff;
 
+	bool force_slow;
+	uint32_t hash3_bits;
+	uint32_t hash4_bits;
+
 	ufbxwi_deflate_encoder_state state;
 
 	void *allocator;
@@ -1866,14 +1886,35 @@ static ufbxwi_noinline void ufbxwi_deflate_encoder_reset_imp(ufbxwi_deflate_enco
 	ud->dst_bits = 0;
 	ud->dst_num_bits = 0;
 
+	ud->force_slow = false;
+
+	uint32_t hash3_bits = UFBXWI_DEFLATE_HASH3_BITS;
+	uint32_t hash4_bits = UFBXWI_DEFLATE_HASH4_BITS;
+
+	// Use smaller hash tables for small inputs, but only for ones that are small enough
+	// to not benefit from the fast matchfinder, as that uses the static hash bit widths.
+	if (src_size <= 256) {
+		while (hash3_bits > 4 && ((size_t)1 << hash3_bits) / 4 > src_size) {
+			hash3_bits -= 1;
+		}
+		while (hash4_bits > 4 && ((size_t)1 << hash4_bits) / 4 > src_size) {
+			hash4_bits -= 1;
+		}
+	}
+
+	ud->hash3_bits = hash3_bits;
+	ud->hash4_bits = hash4_bits;
+	if (hash3_bits < UFBXWI_DEFLATE_HASH3_BITS || hash4_bits < UFBXWI_DEFLATE_HASH4_BITS) {
+		ud->force_slow = true;
+	}
+
 	// TODO: Vectorize
-	for (size_t i = 0; i < (1 << UFBXWI_DEFLATE_HASH3_BITS); i++) {
+	for (size_t i = 0; i < ((size_t)1 << hash3_bits); i++) {
 		ud->hash3_tab[i] = (uint32_t)-0x10000;
 	}
-	for (size_t i = 0; i < (1 << UFBXWI_DEFLATE_HASH4_BITS); i++) {
+	for (size_t i = 0; i < ((size_t)1 << hash4_bits); i++) {
 		ud->hash4_tab[i] = -0x10000;
 	}
-	memset(ud->hash4_chain, 0xff, sizeof(ud->hash4_chain));
 }
 
 static const uint8_t ufbxwi_length_symbol_table[] = {
@@ -1988,10 +2029,12 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 	ufbxwi_lz_pos read_pos = ud->read_pos;
 	const char *data = (const char*)ud->data;
 	const char *data_end = data + end_pos;
+	const uint32_t hash3_bits = ud->hash3_bits;
+	const uint32_t hash4_bits = ud->hash4_bits;
 
 	while (read_pos < end_pos) {
-		const uint32_t hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-		const uint32_t hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+		const uint32_t hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+		const uint32_t hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 
 		ufbxwi_lz_pos match3_pos = (ufbxwi_lz_pos)ud->hash3_tab[hash3];
 
@@ -2054,8 +2097,8 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 
 				read_pos++;
 				while (read_pos < match_end_pos) {
-					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 					match_pos = (ufbxwi_lz_pos)ud->hash4_tab[match_hash4];
 					ud->hash3_tab[match_hash3] = (uint32_t)read_pos;
 					ud->hash4_tab[match_hash4] = (int32_t)read_pos;
@@ -2077,8 +2120,8 @@ static ufbxwi_noinline void ufbxwi_find_matches_slow(ufbxwi_deflate_encoder *ud,
 
 				read_pos++;
 				for (size_t i = 0; i < 2; i++) {
-					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH3_BITS);
-					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, UFBXWI_DEFLATE_HASH4_BITS);
+					const uint32_t match_hash3 = ufbxwi_deflate_hash3_slow(data + read_pos, data_end, hash3_bits);
+					const uint32_t match_hash4 = ufbxwi_deflate_hash4_slow(data + read_pos, data_end, hash4_bits);
 					match_pos = (ufbxwi_lz_pos)ud->hash4_tab[match_hash4];
 					ud->hash3_tab[match_hash3] = (uint32_t)read_pos;
 					ud->hash4_tab[match_hash4] = (int32_t)read_pos;
@@ -2277,7 +2320,7 @@ static ufbxwi_noinline void ufbxwi_find_matches(ufbxwi_deflate_encoder *ud, ufbx
 			fast_end_pos = slow_end_pos;
 		}
 
-		if (ud->read_pos < fast_end_pos) {
+		if (ud->read_pos < fast_end_pos && !ud->force_slow) {
 			ufbxwi_find_matches_fast(ud, fast_end_pos);
 		} else {
 			ufbxwi_find_matches_slow(ud, slow_end_pos);
@@ -10857,8 +10900,7 @@ static void ufbxwi_binary_dom_write_array(ufbxwi_save_context *sc, const char *t
 	uint32_t encoding = 0;
 
 	// Don't deflate tiny buffers
-	// TODO: Determine a better cutoff point
-	if (data_size >= 32 && sc->opts.deflate.create_cb.fn && !sc->opts.disable_compression) {
+	if (data_size >= sc->opts.deflate_min_bytes && sc->opts.deflate.create_cb.fn && !sc->opts.disable_compression) {
 		encoding = 1;
 	}
 
@@ -12774,8 +12816,14 @@ static void ufbxwi_save_imp(ufbxwi_save_context *sc, ufbxw_write_stream *stream,
 	}
 
 	// TODO: Determine these somehow
+	if (sc->opts.deflate_min_bytes == 0) {
+		// By default, leave everything <= 128b uncompressed.
+		// This is advantageous as there are a lot of 64bit 4x4 matrix arrays that are exactly 128 bytes.
+		// Matrix-heavy files can grow substantially, but this makes both encoding and decoding much more efficient for these files.
+		sc->opts.deflate_min_bytes = 129;
+	}
 	if (sc->opts.threaded_min_deflate_bytes == 0) {
-		sc->opts.threaded_min_deflate_bytes = 512;
+		sc->opts.threaded_min_deflate_bytes = 32;
 	}
 	if (sc->opts.threaded_min_ascii_floats == 0) {
 		sc->opts.threaded_min_ascii_floats = 128;
