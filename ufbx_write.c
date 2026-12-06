@@ -12818,7 +12818,7 @@ static void ufbxwi_save_imp(ufbxwi_save_context *sc, ufbxw_write_stream *stream,
 	// TODO: Determine these somehow
 	if (sc->opts.deflate_min_bytes == 0) {
 		// By default, leave everything <= 128b uncompressed.
-		// This is adventageous as there are a lot of 64bit 4x4 matrix arrays that are exactly 128 bytes.
+		// This is advantageous as there are a lot of 64bit 4x4 matrix arrays that are exactly 128 bytes.
 		// Matrix-heavy files can grow substantially, but this makes both encoding and decoding much more efficient for these files.
 		sc->opts.deflate_min_bytes = 129;
 	}
