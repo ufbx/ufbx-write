@@ -763,9 +763,12 @@ typedef struct {
 
 static bool ufbxwi_thread_pool_init(ufbxwi_thread_pool *tp, const ufbxw_thread_sync *sync)
 {
-	void *ctx = sync->init_fn(sync->user);
-	if (!ctx) {
-		return false;
+	void *ctx = NULL;
+	if (sync->init_fn) {
+		ctx = sync->init_fn(sync->user);
+		if (!ctx) {
+			return false;
+		}
 	}
 
 	tp->enabled = true;
@@ -3175,7 +3178,7 @@ static bool ufbxwi_task_queue_init(ufbxwi_task_queue *tq, ufbxwi_thread_pool *tp
 	tq->num_thread_contexts = num_thread_contexts;
 
 	ufbxw_thread_pool_context ctx = (ufbxw_thread_pool_context)tq;
-	if (!tq->user_pool.init_fn(tq->user_pool.user, ctx, num_threads)) {
+	if (tq->user_pool.init_fn && !tq->user_pool.init_fn(tq->user_pool.user, ctx, num_threads)) {
 		return false;
 	}
 
