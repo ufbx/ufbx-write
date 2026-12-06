@@ -1103,7 +1103,13 @@ ufbxw_abi void ufbxw_skin_cluster_set_node(ufbxw_scene *scene, ufbxw_skin_cluste
 ufbxw_abi void ufbxw_skin_cluster_set_weights(ufbxw_scene *scene, ufbxw_skin_cluster cluster, ufbxw_int_buffer indices, ufbxw_real_buffer weights);
 
 // TODO: Better naming?
+
+// Set the matrix that defines the mapping from mesh-space to bone-space, ie. `inverse(bone_to_world_at_bind) * mesh_to_world_at_bind`.
+// FBX: `Transform`
 ufbxw_abi void ufbxw_skin_cluster_set_transform(ufbxw_scene *scene, ufbxw_skin_cluster cluster, ufbxw_matrix matrix);
+
+// Set the bind pose matrix for this bone, ie. `bone_to_world_at_bind`
+// FBX: `TransformLink`
 ufbxw_abi void ufbxw_skin_cluster_set_link_transform(ufbxw_scene *scene, ufbxw_skin_cluster cluster, ufbxw_matrix matrix);
 
 // -- Blend deformer
