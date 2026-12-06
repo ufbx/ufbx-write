@@ -1668,15 +1668,31 @@ static void ufbxwi_build_huffman(ufbxwi_huff_symbol *symbols, const uint16_t *co
 
 	uint32_t bias = 0;
 	for (;;) {
-		for (uint32_t i = 0; i < num_symbols; i++) {
-			nodes[i].index = (uint16_t)i;
-			nodes[i].parent = UINT16_MAX;
-			nodes[i].count = counts[i] ? counts[i] + bias : 0;
-		}
-		ufbxwi_sort_huff_symbols(nodes, num_symbols);
+		memset(symbols, 0, num_symbols * sizeof(ufbxwi_huff_symbol));
 
-		uint32_t cs = 0, ce = num_symbols, qs = 512, qe = qs;
-		while (cs + 2 < ce && nodes[cs].count == 0) cs++;
+		uint32_t num_nodes = 0;
+		for (uint32_t i = 0; i < num_symbols; i++) {
+			if (counts[i] == 0) continue;
+			nodes[num_nodes].index = (uint16_t)i;
+			nodes[num_nodes].parent = UINT16_MAX;
+			nodes[num_nodes].count = counts[i] + bias;
+			num_nodes++;
+		}
+
+		// We need at least two symbols for the tree..
+		if (num_nodes < 2) {
+			for (uint32_t i = 0; num_nodes < 2 && i < num_symbols; i++) {
+				if (counts[i] != 0) continue;
+				nodes[num_nodes].index = (uint16_t)i;
+				nodes[num_nodes].parent = UINT16_MAX;
+				nodes[num_nodes].count = 0;
+				num_nodes++;
+			}
+		}
+
+		ufbxwi_sort_huff_symbols(nodes, num_nodes);
+
+		uint32_t cs = 0, ce = num_nodes, qs = 512, qe = qs;
 		while (ce-cs + qe-qs > 1) {
 			uint32_t a = ce-cs > 0 && (qe-qs == 0 || nodes[cs].count < nodes[qs].count) ? cs++ : qs++;
 			uint32_t b = ce-cs > 0 && (qe-qs == 0 || nodes[cs].count < nodes[qs].count) ? cs++ : qs++;
@@ -1690,7 +1706,7 @@ static void ufbxwi_build_huffman(ufbxwi_huff_symbol *symbols, const uint16_t *co
 		bool fail = false;
 		uint32_t length_counts[16] = { 0 };
 		uint32_t length_codes[16] = { 0 };
-		for (uint32_t i = 0; i < num_symbols; i++) {
+		for (uint32_t i = 0; i < num_nodes; i++) {
 			uint32_t len = 0;
 			for (uint32_t a = nodes[i].parent; a != UINT16_MAX; a = nodes[a].parent) len++;
 			if (len > max_bits) { fail = true; break; }
