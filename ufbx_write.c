@@ -1873,7 +1873,6 @@ static ufbxwi_noinline void ufbxwi_deflate_encoder_reset_imp(ufbxwi_deflate_enco
 	for (size_t i = 0; i < (1 << UFBXWI_DEFLATE_HASH4_BITS); i++) {
 		ud->hash4_tab[i] = -0x10000;
 	}
-	memset(ud->hash4_chain, 0xff, sizeof(ud->hash4_chain));
 }
 
 static const uint8_t ufbxwi_length_symbol_table[] = {
