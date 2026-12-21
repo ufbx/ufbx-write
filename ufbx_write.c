@@ -5,6 +5,11 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+// Use 64-bit off_t on 32-bit POSIX platforms for fseeko()
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+
 #if defined(UFBX_HEADER_PATH)
 	#include UFBX_HEADER_PATH
 #else
@@ -160,6 +165,14 @@
 		#define ufbxw_static_assert(desc, cond) static_assert(cond, #desc ": " #cond)
 	#else
 		#define ufbxw_static_assert(desc, cond) typedef char ufbxwi_static_assert_##desc[(cond)?1:-1]
+	#endif
+#endif
+
+#if !defined(UFBXW_STANDARD_C) && defined(_POSIX_C_SOURCE)
+	#if _POSIX_C_SOURCE >= 200112l
+		#ifndef UFBXW_HAS_FSEEKO
+			#define UFBXW_HAS_FSEEKO
+		#endif
 	#endif
 #endif
 
@@ -12570,22 +12583,55 @@ static void ufbxwi_save_init(ufbxwi_save_context *sc)
 
 // -- File IO
 
+typedef struct {
+	FILE *file;
+	uint64_t pos;
+} ufbxwi_stdio_file;
+
+static bool ufbxwi_fseek_set(FILE *f, uint64_t offset)
+{
+	if (offset > (uint64_t)INT64_MAX) return false;
+#if !defined(UFBXW_STANDARD_C) && defined(_MSC_VER)
+	return _fseeki64(f, (int64_t)offset, SEEK_SET) == 0;
+#elif !defined(UFBXW_STANDARD_C) && defined(UFBXW_HAS_FSEEKO)
+	off_t off = (off_t)offset;
+	if (off < 0 || (uint64_t)off != offset) return false;
+	return fseeko(f, off, SEEK_SET) == 0;
+#else
+	long off = (long)offset;
+	if (off < 0 || (uint64_t)off != offset) return false;
+	return fseek(f, off, SEEK_SET) == 0;
+#endif
+}
+
 static bool ufbxwi_stdio_write(void *user, uint64_t offset, const void *data, size_t size)
 {
-	// TODO: Do not seek all the time, support >4GB files
-	FILE *f = (FILE*)user;
-	if (fseek(f, (int)offset, SEEK_SET)) return false;
+	ufbxwi_stdio_file *sf = (ufbxwi_stdio_file*)user;
 
-	size_t num_written = fwrite(data, 1, size, f);
-	if (num_written != size) return false;
+	// Only seek when necessary.
+	if (offset != sf->pos) {
+		if (!ufbxwi_fseek_set(sf->file, offset)) {
+			sf->pos = UINT64_MAX;
+			return false;
+		}
+		sf->pos = offset;
+	}
 
+	size_t num_written = fwrite(data, 1, size, sf->file);
+	if (num_written != size) {
+		sf->pos = UINT64_MAX;
+		return false;
+	}
+
+	sf->pos += size;
 	return true;
 }
 
 static void ufbxwi_stdio_close(void *user)
 {
-	FILE *f = (FILE*)user;
-	fclose(f);
+	ufbxwi_stdio_file *sf = (ufbxwi_stdio_file*)user;
+	fclose(sf->file);
+	ufbxw_free(sf, sizeof(ufbxwi_stdio_file));
 }
 
 static bool ufbxwi_open_file_write(ufbxw_write_stream *stream, const char *path, size_t path_len, ufbxwi_error *error)
@@ -12693,10 +12739,19 @@ static bool ufbxwi_open_file_write(ufbxw_write_stream *stream, const char *path,
 		return false;
 	}
 
+	ufbxwi_stdio_file *sf = (ufbxwi_stdio_file*)ufbxw_malloc(sizeof(ufbxwi_stdio_file));
+	if (!sf) {
+		fclose(f);
+		ufbxwi_failf(error, UFBXW_ERROR_ALLOCATION_FAILURE, "Failed to allocate %zu bytes", sizeof(ufbxwi_stdio_file));
+		return false;
+	}
+	sf->file = f;
+	sf->pos = 0;
+
 	stream->begin_fn = NULL;
 	stream->write_fn = ufbxwi_stdio_write;
 	stream->close_fn = ufbxwi_stdio_close;
-	stream->user = f;
+	stream->user = sf;
 
 	return true;
 }
