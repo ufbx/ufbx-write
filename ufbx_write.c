@@ -1006,8 +1006,9 @@ static ufbxwi_noinline void ufbxwi_failf_imp(ufbxwi_error *error, ufbxw_error_ty
 			err.type = type;
 			err.function = ufbxwi_c_str(func);
 
+			// TODO: Use internal format with truncate?
 			int len = vsnprintf(err.description, sizeof(err.description), fmt, args);
-			err.description_length = (size_t)len;
+			err.description_length = ufbxwi_min_sz((size_t)len, sizeof(err.description) - 1);
 
 			va_end(args);
 
@@ -1031,11 +1032,12 @@ static ufbxwi_noinline void ufbxwi_failf_imp(ufbxwi_error *error, ufbxw_error_ty
 	error->error.type = type;
 	error->error.function = ufbxwi_c_str(func);
 
+	// TODO: Use internal format with truncate?
 	va_list args;
 	va_start(args, fmt);
 	int desc_len = vsnprintf(error->error.description, sizeof(error->error.description), fmt, args);
 	va_end(args);
-	error->error.description_length = (size_t)desc_len;
+	error->error.description_length = ufbxwi_min_sz((size_t)desc_len, sizeof(error->error.description) - 1);
 
 	if (error->error_fn) {
 		error->error_fn(error->error_user, &error->error);
@@ -1407,6 +1409,8 @@ static ufbxwi_noinline void *ufbxwi_list_push_size_slow(ufbxwi_allocator *ator, 
 		return (char*)list->data + size * count;
 	}
 
+	ufbxwi_check(SIZE_MAX - count >= n, NULL);
+
 	size_t new_capacity = ufbxwi_max_sz(count + n, list->capacity * 2);
 
 	size_t alloc_size = 0;
@@ -1553,28 +1557,138 @@ UFBXWI_LIST_TYPE(ufbxwi_byte_list, char);
 
 #ifdef UFBXWI_FEATURE_FORMAT
 
+typedef struct {
+	char type;
+	size_t min_width;
+	size_t max_width;
+} ufbxwi_format_state;
+
+static bool ufbxwi_format_append(ufbxwi_allocator *ator, ufbxwi_byte_list *buf, const ufbxwi_format_state *state, ufbxw_string str)
+{
+	const size_t width = ufbxwi_min_sz(str.length, state->max_width);
+	const size_t pad = state->min_width > width ? state->min_width - width : 0;
+	const size_t length = pad + width;
+	ufbxwi_check(length >= width, false);
+
+	char *dst = ufbxwi_list_push_uninit_n(ator, buf, char, length);
+	ufbxwi_check(dst, false);
+
+	for (size_t i = 0; i < pad; i++) {
+		*dst++ = ' ';
+	}
+	for (size_t i = 0; i < width; i++) {
+		*dst++ = str.data[i];
+	}
+	return true;
+}
+
+static const char *ufbxwi_format_consume_size(const char *fmt, size_t *dst)
+{
+	if (*fmt >= '0' && *fmt <= '9') {
+		size_t count = 0;
+		while (*fmt >= '0' && *fmt <= '9') {
+			count = count * 10 + (size_t)(*fmt - '0');
+			fmt++;
+		}
+		*dst = count;
+		return fmt;
+	} else {
+		// TODO: * and va_list if required
+		return fmt;
+	}
+}
+
+static ufbxw_string ufbxwi_format_int(char *buffer, size_t buffer_size, uint64_t value, bool negative, size_t min_width)
+{
+	char *end = buffer + buffer_size - 1;
+	char *p = end;
+	*p = '\0';
+
+	do {
+		uint32_t digit = (uint32_t)(value % 10);
+		value = value / 10;
+		*--p = (char)('0' + digit);
+	} while (value > 0);
+
+	if (min_width > 0) {
+		const size_t pad_width = negative ? min_width - 1 : min_width;
+		while (ufbxwi_to_size(end - p) < pad_width) {
+			*--p = '0';
+		}
+	}
+
+	if (negative) {
+		*--p = '-';
+	}
+
+	ufbxw_string result;
+	result.data = p;
+	result.length = ufbxwi_to_size(end - p);
+	return result;
+}
+
 static ufbxw_string ufbxwi_vformat(ufbxwi_allocator *ator, ufbxwi_byte_list *buf, const char *fmt, va_list args)
 {
+	char buffer[128];
 	buf->count = 0;
 
 	for (const char *f = fmt; *f; f++) {
 		char c = *f;
-		if (c == '%') {
-			c = *++f;
-			switch (c) {
+		if (c == '%' && *++f != '%') {
+			ufbxwi_format_state state = { ' ', 0, SIZE_MAX };
+			bool pad_number = false;
+
+			switch (*f) {
+			case '0': pad_number = true; break;
+			default: break;
+			}
+
+			f = ufbxwi_format_consume_size(f, &state.min_width);
+			if (*f == '.') {
+				f = ufbxwi_format_consume_size(++f, &state.max_width);
+			}
+
+			switch (*f) {
+			case 'z': case 'l': state.type = *f++; break;
+			default: break;
+			}
+
+			switch (*f) {
+			case 'd': {
+				int64_t value = 0;
+				switch (state.type) {
+				case 'l': value = (int64_t)va_arg(args, int64_t); break;
+				case ' ': value = (int64_t)va_arg(args, int32_t); break;
+				default: break;
+				}
+
+				const size_t num_width = pad_number ? ufbxwi_min_sz(state.min_width, 32) : 0;
+				const uint64_t value_uint = value < 0 ? UINT64_C(0) - (uint64_t)value : (uint64_t)value;
+				ufbxw_string str = ufbxwi_format_int(buffer, sizeof(buffer), value_uint, value < 0, num_width);
+				ufbxwi_check(ufbxwi_format_append(ator, buf, &state, str), ufbxwi_empty_string);
+			} break;
+			case 'u': {
+				uint64_t value = 0;
+				switch (state.type) {
+				case 'z': value = (uint64_t)va_arg(args, size_t); break;
+				case 'l': value = (uint64_t)va_arg(args, uint64_t); break;
+				case ' ': value = (uint64_t)va_arg(args, uint32_t); break;
+				default: break;
+				}
+
+				const size_t num_width = pad_number ? ufbxwi_min_sz(state.min_width, 32) : 0;
+				ufbxw_string str = ufbxwi_format_int(buffer, sizeof(buffer), value, false, num_width);
+				ufbxwi_check(ufbxwi_format_append(ator, buf, &state, str), ufbxwi_empty_string);
+			} break;
 			case 's': {
-				const char *str = va_arg(args, const char*);
-				size_t len = strlen(str);
-				ufbxwi_check(ufbxwi_list_push_copy_n(ator, buf, char, len, str), ufbxwi_empty_string);
+				ufbxw_string str;
+				str.data = va_arg(args, const char*);
+				str.length = strlen(str.data);
+				ufbxwi_check(ufbxwi_format_append(ator, buf, &state, str), ufbxwi_empty_string);
 			} break;
 			case 'S': {
 				ufbxw_string str = *va_arg(args, const ufbxw_string*);
-				ufbxwi_check(ufbxwi_list_push_copy_n(ator, buf, char, str.length, str.data), ufbxwi_empty_string);
-			} break;
-			case '0': {
-				char *dst = ufbxwi_list_push_uninit(ator, buf, char);
-				ufbxwi_check(dst, ufbxwi_empty_string);
-				*dst = '\0';
+				ufbxwi_check(ufbxwi_format_append(ator, buf, &state, str), ufbxwi_empty_string);
 			} break;
 			default: ufbxwi_unreachable("bad format specifier"); break;
 			}
@@ -8468,18 +8582,15 @@ static bool ufbxwi_is_valid_date(const ufbxw_datetime *dt)
 	return true;
 }
 
-static ufbxw_string ufbxwi_format_date(char *dst, size_t dst_size, const ufbxw_datetime *dt)
+static ufbxw_string ufbxwi_format_date(ufbxw_scene *scene, const ufbxw_datetime *dt)
 {
 	if (dt->year == 0) return ufbxw_empty_string;
 	if (!ufbxwi_is_valid_date(dt)) return ufbxw_empty_string;
 
-	int len = snprintf(dst, dst_size, "%02d/%02d/%04d %02d:%02d:%02d.%03d", dt->day, dt->month, dt->year, dt->hour, dt->minute, dt->second, dt->millisecond);
-	if (len > 0) {
-		ufbxw_string result = { dst, (size_t)len };
-		return result;
-	} else {
-		return ufbxw_empty_string;
-	}
+	ufbxw_string result = ufbxwi_format(&scene->ator, &scene->tmp_list,
+		"%02d/%02d/%04d %02d:%02d:%02d.%03d", dt->day, dt->month, dt->year, dt->hour, dt->minute, dt->second, dt->millisecond);
+	ufbxwi_check(ufbxwi_intern_string_str(&scene->string_pool, &result, result), ufbxw_empty_string);
+	return result;
 }
 
 static void ufbxwi_mark_scene_failed(ufbxw_scene *scene)
@@ -8936,22 +9047,19 @@ ufbxw_abi void ufbxw_set_save_info(ufbxw_scene *scene, const ufbxw_save_info *in
 	ufbxwi_intern_string_str_or_default(&scene->string_pool, &scene_info->original_application_version, info->original_application_version, info->application_version);
 	ufbxwi_intern_string_str_or_default(&scene->string_pool, &scene_info->original_filename, info->original_filename, info->document_url);
 
-	char date_buffer[32];
 	ufbxw_datetime last_time_utc = info->date_time_utc;
 	if (ufbxwi_is_zero_date(&last_time_utc) && !info->no_default_date_time) {
 		ufbxwi_get_utc_date(&last_time_utc);
 	}
 
-	ufbxw_string last_time = ufbxwi_format_date(date_buffer, sizeof(date_buffer), &last_time_utc);
-	ufbxwi_intern_string_str(&scene->string_pool, &scene_info->last_date_time, last_time);
+	scene_info->last_date_time = ufbxwi_format_date(scene, &last_time_utc);
 
 	ufbxw_datetime original_time_utc = last_time_utc;
 	if (!ufbxwi_is_zero_date(&info->original_date_time_utc)) {
 		original_time_utc = info->original_date_time_utc;
 	}
 
-	ufbxw_string original_time = ufbxwi_format_date(date_buffer, sizeof(date_buffer), &original_time_utc);
-	ufbxwi_intern_string_str(&scene->string_pool, &scene_info->original_date_time, original_time);
+	scene_info->original_date_time = ufbxwi_format_date(scene, &original_time_utc);
 }
 
 static void ufbxwi_prepare_scene(ufbxw_scene *scene, const ufbxw_prepare_opts *opts)
@@ -9950,6 +10058,8 @@ typedef struct {
 	ufbxwi_write_queue write_queue;
 
 	ufbxwi_byte_list fmt_buffer;
+	ufbxwi_byte_list creator_buffer;
+	ufbxwi_byte_list creation_time_buffer;
 
 	ufbxwi_builtin_deflate_opts builtin_deflate_opts;
 
@@ -10128,14 +10238,9 @@ static void ufbxwi_ascii_indent(ufbxwi_save_context *sc)
 
 static void ufbxwi_ascii_comment(ufbxwi_save_context *sc, const char *fmt, va_list args)
 {
-	// TODO: More rigorous
 	// TODO: Sanitize \n's and other special characters
-	size_t max_length = UFBXWI_WRITE_SMALL_MAX_BYTES;
-	char *dst = ufbxwi_write_reserve_small(sc, max_length);
-
-	int len = vsnprintf(dst, max_length, fmt, args);
-	ufbxw_assert(len >= 0);
-	ufbxwi_write_commit(sc, (size_t)len);
+	ufbxw_string str = ufbxwi_vformat(&sc->ator, &sc->fmt_buffer, fmt, args);
+	ufbxwi_write(sc, str.data, str.length);
 }
 
 static void ufbxwi_ascii_dom_string(ufbxwi_save_context *sc, const char *str, size_t length)
@@ -10411,9 +10516,8 @@ static void ufbxwi_ascii_dom_write_array(ufbxwi_save_context *sc, const char *ta
 	ufbxwi_buffer_type_info type_info = ufbxwi_buffer_type_infos[type];
 	size_t scalar_count = buffer->count * type_info.components;
 
-	char prefix[64];
-	int prefix_len = snprintf(prefix, sizeof(prefix), "*%zu {\n", scalar_count);
-	ufbxwi_write(sc, prefix, (size_t)prefix_len);
+	ufbxw_string prefix_str = ufbxwi_format(&sc->ator, &sc->fmt_buffer, "*%zu {\n", scalar_count);
+	ufbxwi_write(sc, prefix_str.data, prefix_str.length);
 
 	sc->depth++;
 
@@ -11475,7 +11579,8 @@ static ufbxw_string ufbxwi_format_element_type_and_name(ufbxwi_save_context *sc,
 	if (sc->ascii) {
 		return ufbxwi_save_format(sc, "%S::%S", &fbx_type_str, &element->name);
 	} else {
-		return ufbxwi_save_format(sc, "%S%0\x01%S", &element->name, &fbx_type_str);
+		const ufbxw_string separator = { "\x00\x01", 2 };
+		return ufbxwi_save_format(sc, "%S%S%S", &element->name, &separator, &fbx_type_str);
 	}
 }
 
@@ -12438,18 +12543,14 @@ static void ufbxwi_save_root(ufbxwi_save_context *sc)
 {
 	ufbxw_scene *scene = sc->scene;
 
-	char creator_buf[64];
-
 	ufbxw_string creator;
 	if (sc->opts.enable_override_creator) {
 		creator = sc->opts.override_creator;
 	} else {
-		snprintf(creator_buf, sizeof(creator_buf), "ufbx_write v%u.%u.%u",
+		creator = ufbxwi_format(&sc->ator, &sc->creator_buffer, "ufbx_write v%u.%u.%u",
 			ufbxw_version_major(UFBXW_SOURCE_VERSION),
 			ufbxw_version_minor(UFBXW_SOURCE_VERSION),
 			ufbxw_version_patch(UFBXW_SOURCE_VERSION));
-
-		creator = ufbxwi_c_str(creator_buf);
 	}
 
 	ufbxw_datetime timestamp = sc->opts.local_timestamp;
@@ -12490,19 +12591,19 @@ static void ufbxwi_save_root(ufbxwi_save_context *sc)
 	ufbxwi_check(!ufbxwi_is_fatal(&sc->error));
 
 	// Creation time in another format used by binary checksums
-	char creation_time[32];
-	snprintf(creation_time, sizeof(creation_time), "%04d-%02d-%02d %02d:%02d:%02d:%03d",
+	ufbxw_string creation_time = ufbxwi_format(&sc->ator, &sc->creation_time_buffer, "%04d-%02d-%02d %02d:%02d:%02d:%03d",
 		timestamp.year, timestamp.month, timestamp.day,
 		timestamp.hour, timestamp.minute, timestamp.second, timestamp.millisecond);
+	ufbxwi_check(creation_time.length >= 23);
 
 	// Weird binary-only section with some redundant data?
 	if (!sc->ascii) {
 		char file_id_magic[16];
-		ufbxwi_binary_fileid_magic(file_id_magic, creation_time);
+		ufbxwi_binary_fileid_magic(file_id_magic, creation_time.data);
 
 		ufbxw_blob file_id_blob = { file_id_magic, 16 };
 		ufbxwi_dom_value(sc, "FileId", "R", &file_id_blob);
-		ufbxwi_dom_value(sc, "CreationTime", "C", creation_time);
+		ufbxwi_dom_value(sc, "CreationTime", "S", &creation_time);
 		ufbxwi_dom_value(sc, "Creator", "S", &creator);
 	}
 
@@ -12551,7 +12652,7 @@ static void ufbxwi_save_root(ufbxwi_save_context *sc)
 			ufbxwi_write_queue_finish(&sc->write_queue);
 		}
 
-		ufbxwi_binary_write_footer(sc, creation_time);
+		ufbxwi_binary_write_footer(sc, creation_time.data);
 	}
 }
 
