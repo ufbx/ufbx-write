@@ -1659,6 +1659,7 @@ static ufbxw_string ufbxwi_vformat(ufbxwi_allocator *ator, ufbxwi_byte_list *buf
 				switch (state.type) {
 				case 'l': value = (int64_t)va_arg(args, int64_t); break;
 				case ' ': value = (int64_t)va_arg(args, int32_t); break;
+				default: break;
 				}
 
 				const size_t num_width = pad_number ? ufbxwi_min_sz(state.min_width, 32) : 0;
@@ -1672,6 +1673,7 @@ static ufbxw_string ufbxwi_vformat(ufbxwi_allocator *ator, ufbxwi_byte_list *buf
 				case 'z': value = (uint64_t)va_arg(args, size_t); break;
 				case 'l': value = (uint64_t)va_arg(args, uint64_t); break;
 				case ' ': value = (uint64_t)va_arg(args, uint32_t); break;
+				default: break;
 				}
 
 				const size_t num_width = pad_number ? ufbxwi_min_sz(state.min_width, 32) : 0;
@@ -9045,7 +9047,6 @@ ufbxw_abi void ufbxw_set_save_info(ufbxw_scene *scene, const ufbxw_save_info *in
 	ufbxwi_intern_string_str_or_default(&scene->string_pool, &scene_info->original_application_version, info->original_application_version, info->application_version);
 	ufbxwi_intern_string_str_or_default(&scene->string_pool, &scene_info->original_filename, info->original_filename, info->document_url);
 
-	char date_buffer[32];
 	ufbxw_datetime last_time_utc = info->date_time_utc;
 	if (ufbxwi_is_zero_date(&last_time_utc) && !info->no_default_date_time) {
 		ufbxwi_get_utc_date(&last_time_utc);
