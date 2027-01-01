@@ -74,12 +74,12 @@ static size_t ufbxw_zmij_format_float(void *user, char *dst, size_t dst_size, co
 	char *d = dst;
 	if (format == UFBXW_ASCII_FLOAT_FORMAT_FIXED_PRECISION) {
 		for (size_t i = 0; i < src_count; i++) {
-			d = zmij::write_general(d, zmij::buffer_sizes<float>::scientific, src[i], 7);
+			d = zmij::write_general(d, zmij::buffer_sizes<float>::scientific, src[i], 7).out;
 			*d++ = ',';
 		}
 	} else if (format == UFBXW_ASCII_FLOAT_FORMAT_ROUND_TRIP) {
 		for (size_t i = 0; i < src_count; i++) {
-			d = zmij::write(d, (size_t)zmij::float_buffer_size, src[i]);
+			d = zmij::write(d, (size_t)zmij::float_buffer_size, src[i]).out;
 			*d++ = ',';
 		}
 	} else {
@@ -93,12 +93,12 @@ static size_t ufbxw_zmij_format_double(void *user, char *dst, size_t dst_size, c
 	char *d = dst;
 	if (format == UFBXW_ASCII_FLOAT_FORMAT_FIXED_PRECISION) {
 		for (size_t i = 0; i < src_count; i++) {
-			d = zmij::write_general(d, zmij::buffer_sizes<double>::scientific, src[i], 15);
+			d = zmij::write_general(d, zmij::buffer_sizes<double>::scientific, src[i], 15).out;
 			*d++ = ',';
 		}
 	} else if (format == UFBXW_ASCII_FLOAT_FORMAT_ROUND_TRIP) {
 		for (size_t i = 0; i < src_count; i++) {
-			d = zmij::write(d, (size_t)zmij::double_buffer_size, src[i]);
+			d = zmij::write(d, (size_t)zmij::double_buffer_size, src[i]).out;
 			*d++ = ',';
 		}
 	} else {
